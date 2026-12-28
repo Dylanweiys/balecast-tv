@@ -19,4 +19,7 @@
     <color name="qr_bg">#FFFFFFFF</color>
     <color name="disabled_btn">#FF1C2230</color>
     <color name="disabled_text">#FF667085</color>
+    <color name="url_border">#FF283244</color>
+    <color name="trash_focus">#FFFF6B6B</color>
 </resources>
+

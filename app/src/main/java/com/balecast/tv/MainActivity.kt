@@ -86,8 +86,7 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         adapter = HistoryAdapter(
             finishedLabel = getString(R.string.history_finished),
             onPlay = { item ->
-                val replayTitle = if (item.customTitle) item.title else null
-                BaleCastApp.instance.coordinator.play(item.url, replayTitle)
+                openHistoryItem(item)
             },
             onDelete = { item, index ->
                 BaleCastApp.instance.coordinator.deleteHistory(item.url)
@@ -151,7 +150,7 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     override fun onSniffRequested(request: PlayRequest) {
         currentRequest = request
         hideError()
-        showLoading()
+        if (!PlayerActivity.isRunning) showLoading()
         sniffer?.cancel()
         ResolveSession.cancelAll()
         resolveJob?.cancel(true)
@@ -397,7 +396,7 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         when (snapshot.status) {
             PlaybackStatus.SNIFFING -> {
                 hideError()
-                showLoading()
+                if (!PlayerActivity.isRunning) showLoading()
             }
             PlaybackStatus.ERROR -> {
                 hideLoading()
@@ -436,6 +435,20 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         }
         hideError()
         BaleCastApp.instance.coordinator.play(url, request?.title?.takeIf { request.customTitle })
+    }
+
+    private fun openHistoryItem(item: HistoryItem) {
+        val replayTitle = if (item.customTitle) item.title else null
+        PlayerActivity.isRunning = true
+        hideLoading()
+        val intent = Intent(this, PlayerActivity::class.java).apply {
+            putExtra(PlayerActivity.EXTRA_PAGE, item.url)
+            putExtra(PlayerActivity.EXTRA_TITLE, item.title)
+            putExtra(PlayerActivity.EXTRA_PENDING, true)
+            putExtra(PlayerActivity.EXTRA_CUSTOM_TITLE, replayTitle)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(intent)
     }
 
     private enum class LeftState { LOADING, CONNECTED, OFFLINE }

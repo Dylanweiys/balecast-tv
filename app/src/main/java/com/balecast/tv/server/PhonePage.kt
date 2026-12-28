@@ -13,7 +13,7 @@ object PhonePage {
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    button, input, select { font-family: inherit; }
+    button, input, textarea, select { font-family: inherit; }
     body {
       margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans", "Noto Sans KR", sans-serif;
       background: #0b0d12; color: #f4f7fb; min-height: 100vh;
@@ -21,24 +21,21 @@ object PhonePage {
     main { max-width: 560px; margin: 0 auto; padding: 18px 16px 40px; }
     .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .brand { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 700; }
-    .brand svg { width: 22px; height: 22px; }
+    .brand img { width: 28px; height: 28px; border-radius: 8px; display: block; border: 1px solid #283244; background: #151922; }
     .lang {
       appearance: none; border: 0; border-radius: 999px; background: #1c2230; color: #f4f7fb;
       padding: 8px 28px 8px 12px; font-size: 13px; background-image: linear-gradient(45deg, transparent 50%, #9ba4b5 50%), linear-gradient(135deg, #9ba4b5 50%, transparent 50%);
       background-position: calc(100% - 14px) 14px, calc(100% - 9px) 14px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
     }
     .card { background: #151922; border-radius: 18px; padding: 14px; margin-bottom: 18px; }
-    .urlwrap { position: relative; }
-    input {
-      width: 100%; border: 0; border-radius: 14px; padding: 13px 44px 13px 14px; font-size: 16px;
+    input, textarea {
+      width: 100%; border: 0; border-radius: 14px; padding: 13px 14px; font-size: 16px;
       background: #1c2230; color: #f4f7fb; outline: none;
     }
-    #title { margin-top: 10px; padding-right: 14px; }
-    .paste {
-      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-      width: 32px; height: 32px; border: 0; border-radius: 10px; background: transparent; color: #9ba4b5; padding: 0;
+    textarea {
+      min-height: 92px; resize: none; line-height: 1.45; word-break: break-all; white-space: pre-wrap;
     }
-    .paste svg { width: 18px; height: 18px; }
+    #title { margin-top: 10px; }
     #playBtn {
       width: 100%; border: 0; border-radius: 14px; padding: 14px; font-size: 17px; font-weight: 700; margin-top: 12px;
       background: #3ddc97; color: #0b0d12;
@@ -84,18 +81,13 @@ object PhonePage {
   <main>
     <div class="top">
       <div class="brand">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#3ddc97" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm6 4v8l6-4-6-4z"/></svg>
+        <img src="${PhoneLogo.DATA_URI}" alt="" />
         <span id="appName">${escape(dict.getValue("appName"))}</span>
       </div>
       <select class="lang" id="langSelect" aria-label="${escape(dict.getValue("language"))}"></select>
     </div>
     <div class="card">
-      <div class="urlwrap">
-        <input id="url" placeholder="${escape(dict.getValue("pastePlaceholder"))}" autocomplete="off" />
-        <button class="paste" id="pasteBtn" type="button" aria-label="${escape(dict.getValue("paste"))}">
-          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-        </button>
-      </div>
+      <textarea id="url" rows="3" placeholder="${escape(dict.getValue("pastePlaceholder"))}" autocomplete="off"></textarea>
       <input id="title" placeholder="${escape(dict.getValue("titleOptional"))}" />
       <button id="playBtn" disabled>${escape(dict.getValue("pushPlay"))}</button>
       <div class="err" id="err"></div>
@@ -150,7 +142,6 @@ object PhonePage {
       document.getElementById("sourceLabel").textContent = t("sources");
       document.getElementById("episodeLabel").textContent = t("episodes");
       document.getElementById("recentTitle").textContent = t("recent");
-      document.getElementById("pasteBtn").setAttribute("aria-label", t("paste"));
       const select = document.getElementById("langSelect");
       select.innerHTML = LANGS.map(item => '<option value="' + item.code + '"' + (item.code === lang ? " selected" : "") + ">" + item.name + "</option>").join("");
       lastStatus = "";
@@ -162,9 +153,11 @@ object PhonePage {
       const join = path.indexOf("?") >= 0 ? "&" : "?";
       return fetch(path + join + "lang=" + encodeURIComponent(lang), Object.assign({}, opts, { headers }));
     }
+    function currentUrl() {
+      return document.getElementById("url").value.replace(/\s+/g, " ").trim();
+    }
     function syncPlayEnabled() {
-      const url = document.getElementById("url").value.trim();
-      document.getElementById("playBtn").disabled = !url;
+      document.getElementById("playBtn").disabled = !currentUrl();
     }
     async function refresh() {
       try {
@@ -317,19 +310,10 @@ object PhonePage {
     }
     document.getElementById("url").addEventListener("input", syncPlayEnabled);
     document.getElementById("playBtn").onclick = () => {
-      const url = document.getElementById("url").value.trim();
+      const url = currentUrl();
       const title = document.getElementById("title").value.trim();
       if (!url) { document.getElementById("err").textContent = t("errorPasteFirst"); return; }
       push(url, title);
-    };
-    document.getElementById("pasteBtn").onclick = async () => {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text) {
-          document.getElementById("url").value = text.trim();
-          syncPlayEnabled();
-        }
-      } catch (e) {}
     };
     document.getElementById("langSelect").onchange = (ev) => {
       lang = ev.target.value;

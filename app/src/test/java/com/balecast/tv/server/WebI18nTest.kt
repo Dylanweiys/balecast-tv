@@ -41,5 +41,8 @@ class WebI18nTest {
         assertTrue(html.contains("navigator.language"))
         assertTrue(!html.contains("小宝影院"))
         assertTrue(!html.contains("清空记录"))
+        assertTrue(html.contains("<textarea id=\"url\" rows=\"3\""))
+        assertTrue(!html.contains("pasteBtn"))
+        assertTrue(html.contains("data:image/png;base64,"))
     }
 }

@@ -159,8 +159,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         isRunning = true
         BaleCastApp.instance.coordinator.addListener(this)
         bindFromIntent()
-        showLoading()
-        startPlayback()
+        if (intent.getBooleanExtra(EXTRA_PENDING, false) && streamUrl.isBlank()) {
+            showLoading()
+            val customTitle = intent.getStringExtra(EXTRA_CUSTOM_TITLE)
+            BaleCastApp.instance.coordinator.play(pageUrl, customTitle)
+        } else {
+            showLoading()
+            startPlayback()
+        }
         refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
     }
 
@@ -170,8 +176,11 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         setIntent(intent)
         bindFromIntent()
         hideError()
-        hideLoading()
-        startPlayback()
+        if (streamUrl.isBlank()) {
+            showLoading()
+        } else {
+            startPlayback()
+        }
         refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
     }
 
@@ -226,7 +235,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         hideToast()
         hideDrawers()
         hideError()
-        hideLoading()
+        showLoading()
         startPlayback()
         refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
         if (switchedSource) {
@@ -330,24 +339,26 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    val snapshot = BaleCastApp.instance.coordinator.status()
-                    if (snapshot.episodes.size > 1) {
-                        showEpisodeDrawer()
-                    } else if (snapshot.sources.size > 1) {
-                        showSourceDrawer()
-                    } else {
+                    if (hud.visibility != View.VISIBLE) {
                         showHud()
+                    } else if (!focusedPill) {
+                        focusHudControls()
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (hud.visibility != View.VISIBLE) {
+                        showHud()
+                    } else if (focusedPill) {
+                        playerView.requestFocus()
+                    } else {
+                        focusHudControls()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_MENU -> {
                     showHud()
-                    if (episodeButton.visibility == View.VISIBLE) {
-                        episodeButton.requestFocus()
-                    } else {
-                        sourceButton.requestFocus()
-                    }
+                    focusHudControls()
                     return true
                 }
             }
@@ -596,9 +607,19 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
     private fun showSourceDrawer() {
         val snapshot = BaleCastApp.instance.coordinator.status()
-        if (snapshot.sources.size <= 1) return
+        val sources = snapshot.sources.ifEmpty {
+            listOf(
+                com.balecast.tv.server.SourceItem(
+                    name = snapshot.sourceName,
+                    url = pageUrl.ifBlank { snapshot.url },
+                    quality = snapshot.resolution,
+                    playable = true,
+                    current = true
+                )
+            )
+        }
         hideError()
-        sourceAdapter.submit(snapshot.sources)
+        sourceAdapter.submit(sources)
         sourceDrawer.visibility = View.VISIBLE
         episodeDrawer.visibility = View.GONE
         hud.visibility = View.GONE
@@ -618,6 +639,15 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
     private fun drawerOpen(): Boolean {
         return episodeDrawer.visibility == View.VISIBLE || sourceDrawer.visibility == View.VISIBLE
+    }
+
+    private fun focusHudControls() {
+        showHud()
+        if (episodeButton.visibility == View.VISIBLE) {
+            episodeButton.requestFocus()
+        } else {
+            sourceButton.requestFocus()
+        }
     }
 
     private fun showToast(message: String) {
@@ -724,9 +754,10 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         const val EXTRA_REFERER = "referer"
         const val EXTRA_ORIGIN = "origin"
         const val EXTRA_COOKIE = "cookie"
+        const val EXTRA_PENDING = "pending"
+        const val EXTRA_CUSTOM_TITLE = "customTitle"
         @Volatile
         var isRunning: Boolean = false
-            private set
         private const val SAVE_INTERVAL_MS = 5_000L
         private const val TAG = "BaleCast"
     }
