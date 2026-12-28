@@ -13,17 +13,18 @@ BaleCast TV (`com.balecast.tv`) is an ad-free LAN link-to-TV streaming player fo
 - Extensible `SiteExtractor` plugin architecture for direct streams, Bilibili, generic CMS players, and custom sites.
 - Verified real-resolution multi-source switcher that probes playable lines and prefers the sharpest stream.
 - Android 7.0+ with TLS 1.3 via Conscrypt, so older TV firmware can still fetch modern HTTPS pages.
+- TV and phone UI in English, Simplified Chinese, Japanese, Korean, and Spanish.
 - Lightweight release APK, about 5.1 MB, ARM-only (`armeabi-v7a`, `arm64-v8a`).
 
 ## Install
 
-1. Download `balecast-tv-v1.0.0.apk` from the release assets, or build it locally.
+1. Download `balecast-tv-v1.1.0.apk` from the release assets, or build it locally.
 2. Enable sideloading / unknown sources on the Android TV device.
 3. Install with ADB:
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.0.0.apk
+adb install -r balecast-tv-v1.1.0.apk
 ```
 
 4. Launch **BaleCast TV**. The home screen shows the LAN URL and a QR code.
@@ -35,7 +36,7 @@ You can also copy the APK to a USB drive and install it with the TV file manager
 1. Connect the phone and TV to the same Wi-Fi network.
 2. Scan the QR code, or open `http://<TV_IP>:8080` in the phone browser.
 3. Paste a video page or direct stream URL. An optional title overrides the extracted page title.
-4. Tap **Push to TV**. Use the phone page or the TV remote to pause, seek, switch episodes, or change sources.
+4. Tap **Push to TV**. Use the TV remote to pause, seek, switch episodes, or change sources. The phone page can switch sources and episodes while the TV is playing.
 
 TV remote: OK play/pause, Left/Right seek 15 seconds, Down/Up/Menu open the episode list, Back exits playback.
 

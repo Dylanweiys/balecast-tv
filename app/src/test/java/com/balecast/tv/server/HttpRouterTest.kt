@@ -53,7 +53,21 @@ class HttpRouterTest {
         body: String = "",
         contentType: String? = null
     ): HttpRequest {
-        val headers = if (contentType != null) mapOf("content-type" to contentType) else emptyMap()
+        val headers = mutableMapOf<String, String>()
+        if (contentType != null) headers["content-type"] = contentType
+        return HttpRequest(method, path, query, headers, body)
+    }
+
+    private fun reqLang(
+        method: String,
+        path: String,
+        lang: String,
+        query: Map<String, String> = emptyMap(),
+        body: String = "",
+        contentType: String? = null
+    ): HttpRequest {
+        val headers = mutableMapOf("accept-language" to lang)
+        if (contentType != null) headers["content-type"] = contentType
         return HttpRequest(method, path, query, headers, body)
     }
 
@@ -62,8 +76,12 @@ class HttpRouterTest {
         val router = HttpRouter(FakeGateway())
         val res = router.route(req("GET", "/"))
         assertEquals(200, res.status)
-        assertTrue(res.body.contains("推送到电视播放"))
+        assertTrue(res.body.contains("Push to TV"))
         assertTrue(res.contentType.contains("text/html"))
+        val zh = router.route(reqLang("GET", "/", "zh-CN"))
+        assertTrue(zh.body.contains("推送播放"))
+        assertTrue(zh.body.contains("粘贴视频链接"))
+        assertTrue(!zh.body.contains("小宝影院"))
     }
 
     @Test
@@ -90,14 +108,17 @@ class HttpRouterTest {
         assertTrue(status.body.contains("\"resolution\":\"1080p\""))
         assertTrue(status.body.contains("\"sources\":["))
         assertTrue(status.body.contains("\"quality\":\"1080p\""))
-        assertTrue(router.route(req("GET", "/")).body.contains("选集列表"))
-        assertTrue(router.route(req("GET", "/")).body.contains("播放线路"))
+        val home = router.route(reqLang("GET", "/", "zh-CN")).body
+        assertTrue(home.contains("选集"))
+        assertTrue(home.contains("线路"))
         val history = router.route(req("GET", "/api/history"))
         assertTrue(history.body.contains("https://example.com/vod/1"))
         assertTrue(history.body.contains("\"positionMs\":754000"))
         assertTrue(history.body.contains("\"durationMs\":4199000"))
-        assertTrue(router.route(req("GET", "/")).body.contains("删除"))
-        assertTrue(router.route(req("GET", "/")).body.contains("已看"))
+        assertTrue(home.contains("histDel"))
+        assertTrue(home.contains("已看完"))
+        assertTrue(!home.contains("清空记录"))
+        assertTrue(!home.contains("再次播放"))
     }
 
     @Test
@@ -165,8 +186,14 @@ class HttpRouterTest {
             req("GET", "/play", query = mapOf("url" to "https://cdn.example/a.m3u8", "title" to "直链"))
         )
         assertEquals(200, get.status)
-        assertTrue(get.body.contains("已推送到电视"))
+        assertTrue(get.body.contains("Sent to TV"))
         assertEquals("https://cdn.example/a.m3u8", gateway.lastUrl)
+
+        val zhGet = router.route(
+            reqLang("GET", "/play", "zh-CN", query = mapOf("url" to "https://cdn.example/a.m3u8", "title" to "直链"))
+        )
+        assertEquals(200, zhGet.status)
+        assertTrue(zhGet.body.contains("已推送到电视"))
     }
 
     @Test
@@ -174,10 +201,22 @@ class HttpRouterTest {
         val router = HttpRouter(FakeGateway())
         val missing = router.route(req("POST", "/api/play", body = "{}", contentType = "application/json"))
         assertEquals(400, missing.status)
+        assertTrue(missing.body.contains("Missing url"))
         val bad = router.route(
             req("POST", "/api/play", body = """{"url":"javascript:alert(1)"}""", contentType = "application/json")
         )
         assertEquals(400, bad.status)
+        assertTrue(bad.body.contains("Only http/https links are supported"))
+        val zhBad = router.route(
+            reqLang(
+                "POST",
+                "/api/play",
+                "zh-CN",
+                body = """{"url":"javascript:alert(1)"}""",
+                contentType = "application/json"
+            )
+        )
+        assertTrue(zhBad.body.contains("仅支持 http/https 链接"))
         val control = router.route(
             req("POST", "/api/control", body = """{"action":"explode"}""", contentType = "application/json")
         )

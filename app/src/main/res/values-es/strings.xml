@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BaleCast TV</string>
+    <string name="home_title">BaleCast TV</string>
+    <string name="home_instruction_line1">Conecta el teléfono a la misma Wi-Fi, escanea el código o abre la dirección de abajo</string>
+    <string name="home_instruction_line2">Pega un enlace de vídeo para reproducirlo</string>
+    <string name="home_loading">Cargando…</string>
+    <string name="home_no_wifi_title">El televisor no está conectado a Wi-Fi</string>
+    <string name="home_no_wifi_subtitle">Conéctalo primero a una red en los ajustes del televisor</string>
+    <string name="home_qr_content_description">Código QR de la página de control del teléfono</string>
+    <string name="history_title">Reproducido recientemente</string>
+    <string name="history_empty_title">No hay historial de reproducción</string>
+    <string name="history_empty_subtitle">Los vídeos enviados desde el teléfono se guardarán aquí</string>
+    <string name="history_delete">Eliminar</string>
+    <string name="history_finished">Terminado</string>
+    <string name="loading_video">Cargando vídeo…</string>
+    <string name="player_episodes">Episodios</string>
+    <string name="player_sources">Fuentes</string>
+    <string name="player_source_fallback">Fuente</string>
+    <string name="player_source_numbered">Fuente %1$d</string>
+    <string name="player_now_playing">Reproduciendo</string>
+    <string name="player_error_title">No se puede reproducir este vídeo</string>
+    <string name="player_error_retry_switch">Inténtalo de nuevo o cambia a otra fuente</string>
+    <string name="player_error_retry_only">Inténtalo de nuevo</string>
+    <string name="player_retry">Reintentar</string>
+    <string name="player_switch_source">Cambiar fuente</string>
+    <string name="player_switched_source">Cambiado a %1$s</string>
+    <string name="player_resume">Reanudado desde %1$s</string>
+    <string name="player_next_episode">Reproduciendo el siguiente episodio…</string>
+    <string name="server_notification_title">BaleCast TV</string>
+    <string name="server_notification_text">Listo para recibir vídeos desde el teléfono</string>
+    <string name="server_notification_channel">BaleCast LAN</string>
+    <string name="source_unavailable">No disponible</string>
+    <string name="source_playable">Reproducible</string>
+</resources>

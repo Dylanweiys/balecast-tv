@@ -6,10 +6,17 @@
     <color name="panel_alt">#FF1C2230</color>
     <color name="accent">#FF3DDC97</color>
     <color name="accent_dim">#FF1F8A62</color>
+    <color name="highlight">#FF5CE1FF</color>
     <color name="text_primary">#FFF4F7FB</color>
-    <color name="text_secondary">#FF9AA6B8</color>
+    <color name="text_secondary">#FF9BA4B5</color>
+    <color name="text_muted">#FF667085</color>
     <color name="danger">#FFFF6B6B</color>
-    <color name="focus">#FF5CE1FF</color>
+    <color name="focus">#FF3DDC97</color>
     <color name="overlay">#E60B0D12</color>
     <color name="hud_bg">#CC0B0D12</color>
+    <color name="badge_bg">#FF1C2230</color>
+    <color name="pause_badge">#990B0D12</color>
+    <color name="qr_bg">#FFFFFFFF</color>
+    <color name="disabled_btn">#FF1C2230</color>
+    <color name="disabled_text">#FF667085</color>
 </resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BaleCast TV</string>
+    <string name="home_title">BaleCast TV</string>
+    <string name="home_instruction_line1">휴대폰을 같은 Wi-Fi에 연결한 뒤 코드를 스캔하거나 아래 주소를 여세요</string>
+    <string name="home_instruction_line2">동영상 링크를 붙여넣으면 재생됩니다</string>
+    <string name="home_loading">불러오는 중…</string>
+    <string name="home_no_wifi_title">TV가 Wi-Fi에 연결되어 있지 않습니다</string>
+    <string name="home_no_wifi_subtitle">먼저 TV 설정에서 네트워크에 연결하세요</string>
+    <string name="home_qr_content_description">휴대폰 리모컨 페이지 QR 코드</string>
+    <string name="history_title">최근 재생</string>
+    <string name="history_empty_title">재생 기록이 없습니다</string>
+    <string name="history_empty_subtitle">휴대폰에서 동영상을 보내면 여기에 자동 저장됩니다</string>
+    <string name="history_delete">삭제</string>
+    <string name="history_finished">시청 완료</string>
+    <string name="loading_video">동영상을 불러오는 중…</string>
+    <string name="player_episodes">에피소드</string>
+    <string name="player_sources">소스</string>
+    <string name="player_source_fallback">소스</string>
+    <string name="player_source_numbered">소스 %1$d</string>
+    <string name="player_now_playing">재생 중</string>
+    <string name="player_error_title">이 동영상을 재생할 수 없습니다</string>
+    <string name="player_error_retry_switch">다시 시도하거나 다른 소스로 전환하세요</string>
+    <string name="player_error_retry_only">다시 시도하세요</string>
+    <string name="player_retry">다시 시도</string>
+    <string name="player_switch_source">소스 전환</string>
+    <string name="player_switched_source">%1$s(으)로 전환했습니다</string>
+    <string name="player_resume">%1$s부터 이어서 재생합니다</string>
+    <string name="player_next_episode">다음 에피소드를 재생합니다…</string>
+    <string name="server_notification_title">BaleCast TV</string>
+    <string name="server_notification_text">휴대폰에서 보낸 동영상을 받을 준비가 되었습니다</string>
+    <string name="server_notification_channel">BaleCast LAN</string>
+    <string name="source_unavailable">사용할 수 없음</string>
+    <string name="source_playable">재생 가능</string>
+</resources>

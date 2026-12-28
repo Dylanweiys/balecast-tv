@@ -302,9 +302,11 @@ class WebViewSniffer(
         val view = webView ?: return
         try {
             view.stopLoading()
+            view.onPause()
+            view.pauseTimers()
             view.loadUrl("about:blank")
             view.webViewClient = WebViewClient()
-            view.webChromeClient = WebChromeClient()
+            view.webChromeClient = null
             host.removeView(view)
             if (destroy) {
                 view.removeAllViews()
