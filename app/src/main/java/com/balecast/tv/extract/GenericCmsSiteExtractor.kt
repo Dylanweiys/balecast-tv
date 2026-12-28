@@ -58,7 +58,7 @@ class GenericCmsSiteExtractor : SiteExtractor {
         val pageUrl = request.url
         val html = fetched.body
         val finalUrl = pageUrl.ifBlank { fetched.finalUrl }
-        val extracted = HtmlStreamExtractor.extract(html, finalUrl)
+        val extracted = extractPage(html, finalUrl, fetcher, fetched.cookie)
         val discovered = SourceExtractor.discover(html, finalUrl)
         val playlist = playlistForPage(finalUrl, html)
         if (discovered.size <= 1) {
@@ -77,7 +77,7 @@ class GenericCmsSiteExtractor : SiteExtractor {
         }
         if (selected != null && selected.playable && selected.streamUrl.isNotBlank()) {
             val selectedPlaylist = playlistFor(fetcher, selected.url, finalUrl, playlist)
-            return ExtractionResult.Playable(
+            return playableResult(
                 streamUrl = selected.streamUrl,
                 title = extracted.title,
                 source = selected.name,
@@ -85,7 +85,8 @@ class GenericCmsSiteExtractor : SiteExtractor {
                 playlist = selectedPlaylist,
                 sources = marked,
                 sourceName = selected.name,
-                quality = selected.quality
+                quality = selected.quality,
+                headers = extracted.headers
             )
         }
         return singleSource(request, finalUrl, extracted, playlist, discovered, marked)
@@ -101,7 +102,7 @@ class GenericCmsSiteExtractor : SiteExtractor {
     ): ExtractionResult {
         val fetcher = request.fetcher
         if (selected.streamUrl.isNotBlank()) {
-            return ExtractionResult.Playable(
+            return playableResult(
                 streamUrl = selected.streamUrl,
                 title = originalExtract.title,
                 source = selected.name,
@@ -109,15 +110,16 @@ class GenericCmsSiteExtractor : SiteExtractor {
                 playlist = playlistFor(fetcher, selected.url, originalUrl, originalPlaylist),
                 sources = sources,
                 sourceName = selected.name,
-                quality = selected.quality
+                quality = selected.quality,
+                headers = originalExtract.headers
             )
         }
         val fetched = fetcher.fetch(selected.url)
         if (fetched is FetchResult.Ok) {
-            val extracted = HtmlStreamExtractor.extract(fetched.body, selected.url)
+            val extracted = extractPage(fetched.body, selected.url, fetcher, fetched.cookie)
             val stream = extracted.streamUrl
             if (!stream.isNullOrBlank()) {
-                return ExtractionResult.Playable(
+                return playableResult(
                     streamUrl = stream,
                     title = extracted.title ?: originalExtract.title,
                     source = selected.name,
@@ -125,7 +127,8 @@ class GenericCmsSiteExtractor : SiteExtractor {
                     playlist = playlistForPage(selected.url, fetched.body),
                     sources = sources,
                     sourceName = selected.name,
-                    quality = selected.quality
+                    quality = selected.quality,
+                    headers = extracted.headers
                 )
             }
             return ExtractionResult.Fallback(
@@ -152,8 +155,10 @@ class GenericCmsSiteExtractor : SiteExtractor {
         probed: List<SourceItem> = emptyList()
     ): ExtractionResult {
         val stream = extracted.streamUrl
+        val headers = extracted.headers.takeIf { it.referer.isNotBlank() }
+            ?: HeaderPropagator.playbackHeaders(pageUrl)
         val measured = if (!stream.isNullOrBlank() && probed.isEmpty()) {
-            SourceProber(request.prober).measure(stream, PlaybackHeaders(referer = pageUrl))
+            SourceProber(request.prober).measure(stream, headers)
         } else {
             QualityInfo()
         }
@@ -176,7 +181,7 @@ class GenericCmsSiteExtractor : SiteExtractor {
             }
         }
         return if (!stream.isNullOrBlank()) {
-            ExtractionResult.Playable(
+            playableResult(
                 streamUrl = stream,
                 title = extracted.title,
                 source = extracted.source,
@@ -184,7 +189,8 @@ class GenericCmsSiteExtractor : SiteExtractor {
                 playlist = playlist,
                 sources = sources,
                 sourceName = sources.firstOrNull { it.current }?.name.orEmpty(),
-                quality = sources.firstOrNull { it.current }?.quality.orEmpty().ifBlank { measured.label }
+                quality = sources.firstOrNull { it.current }?.quality.orEmpty().ifBlank { measured.label },
+                headers = headers
             )
         } else {
             ExtractionResult.Fallback(
@@ -271,9 +277,9 @@ class GenericCmsSiteExtractor : SiteExtractor {
         if (EpisodePlaylist.sameUrl(candidate.url, originalUrl)) {
             extracted = originalExtract
         } else {
-            when (val fetched = fetcher.fetch(candidate.url)) {
+            when (val fetched = fetcher.fetch(candidate.url, FetchContext(referer = originalUrl))) {
                 is FetchResult.Ok -> {
-                    extracted = HtmlStreamExtractor.extract(fetched.body, candidate.url)
+                    extracted = extractPage(fetched.body, candidate.url, fetcher, fetched.cookie)
                 }
                 is FetchResult.HttpError -> return unplayable(candidate, "HTTP ${fetched.code}")
                 is FetchResult.NetworkError -> return unplayable(candidate, fetched.message)
@@ -286,7 +292,11 @@ class GenericCmsSiteExtractor : SiteExtractor {
         if (!ResolveSession.isActive(ResolveSession.current())) {
             return unplayable(candidate, "已取消解析", stream)
         }
-        val probe = prober.probe(stream, candidate.url)
+        val probe = prober.probeWithHeaders(
+            stream,
+            extracted.headers.takeIf { it.referer.isNotBlank() }
+                ?: HeaderPropagator.playbackHeaders(candidate.url)
+        )
         if (!probe.playable) {
             return unplayable(candidate, probe.detail.ifBlank { "不可用" }, stream)
         }
@@ -335,6 +345,54 @@ class GenericCmsSiteExtractor : SiteExtractor {
 
     private fun playlistForPage(pageUrl: String, html: String): EpisodePlaylist {
         return EpisodeExtractor.extract(html, pageUrl)
+    }
+
+    private fun extractPage(
+        html: String,
+        pageUrl: String,
+        fetcher: PageLoader,
+        cookie: String
+    ): ExtractedPage {
+        val extracted = HtmlStreamExtractor.extract(html, pageUrl)
+        val headers = HeaderPropagator.playbackHeaders(pageUrl, cookie = cookie)
+        if (!extracted.streamUrl.isNullOrBlank()) {
+            return extracted.copy(headers = headers)
+        }
+        val drilled = IframeDriller.drill(html, pageUrl, fetcher, cookie) ?: return extracted.copy(headers = headers)
+        return ExtractedPage(
+            title = drilled.title ?: extracted.title,
+            streamUrl = drilled.streamUrl,
+            source = drilled.source,
+            headers = HeaderPropagator.playbackHeaders(
+                pageUrl = drilled.pageUrl,
+                referer = drilled.referer,
+                cookie = drilled.cookie.ifBlank { cookie }
+            )
+        )
+    }
+
+    private fun playableResult(
+        streamUrl: String,
+        title: String?,
+        source: String,
+        pageUrl: String,
+        playlist: EpisodePlaylist,
+        sources: List<SourceItem>,
+        sourceName: String,
+        quality: String,
+        headers: PlaybackHeaders
+    ): ExtractionResult.Playable {
+        return ExtractionResult.Playable(
+            streamUrl = streamUrl,
+            title = title,
+            source = source,
+            pageUrl = pageUrl,
+            playlist = playlist,
+            sources = sources,
+            sourceName = sourceName,
+            quality = quality,
+            headers = headers.takeIf { it.referer.isNotBlank() } ?: HeaderPropagator.playbackHeaders(pageUrl)
+        )
     }
 
     private fun capCandidates(discovered: List<DiscoveredSource>): List<DiscoveredSource> {

@@ -68,7 +68,7 @@ class LanHttpServer(
     }
 
     private fun handleClient(client: Socket) {
-        client.soTimeout = 15_000
+        client.soTimeout = 25_000
         try {
             client.use { sock ->
                 val input = BufferedInputStream(sock.getInputStream())

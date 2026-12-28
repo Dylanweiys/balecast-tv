@@ -11,6 +11,7 @@ BaleCast TV (`com.balecast.tv`) es un reproductor de vídeo por LAN sin anuncios
 - Interfaz web del teléfono y código QR: abre la dirección del televisor desde cualquier teléfono en la misma LAN, pega un enlace y envíalo al televisor.
 - Historial y reanudación por serie: una sola fila por serie, con la etiqueta del episodio y la última posición.
 - Arquitectura extensible de complementos `SiteExtractor` para flujos directos, Bilibili, reproductores CMS genéricos y sitios personalizados.
+- Motor de extracción universal: perforación de iframes, configuraciones habituales de reproductores web, DASH `.mpd`, reenvío de cabeceras anti-hotlink y filtrado conservador de bloques publicitarios M3U8.
 - Selector de varias fuentes con resolución real verificada: prueba las líneas reproducibles y prefiere el flujo más nítido.
 - Android 7.0+ con TLS 1.3 mediante Conscrypt, para que el firmware antiguo del televisor pueda seguir obteniendo páginas HTTPS modernas.
 - Interfaz del televisor y del teléfono en inglés, chino simplificado, japonés, coreano y español.
@@ -18,13 +19,13 @@ BaleCast TV (`com.balecast.tv`) es un reproductor de vídeo por LAN sin anuncios
 
 ## Instalación
 
-1. Descarga `balecast-tv-v1.1.0.apk` de los archivos de la versión, o compílalo en local.
+1. Descarga `balecast-tv-v1.2.0.apk` de los archivos de la versión, o compílalo en local.
 2. Activa la instalación de orígenes desconocidos en el dispositivo Android TV.
 3. Instálalo con ADB:
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.1.0.apk
+adb install -r balecast-tv-v1.2.0.apk
 ```
 
 4. Abre **BaleCast TV**. La pantalla de inicio muestra la URL de la LAN y un código QR.
@@ -44,7 +45,7 @@ Los atajos de iOS pueden llamar a `http://<TV_IP>:8080/play?url=<encoded-url>&ti
 
 ## Añadir un SiteExtractor personalizado
 
-La resolución de reproducción es un registro de complementos `SiteExtractor`. El orden integrado es flujo directo, Bilibili y después HTML CMS genérico.
+La resolución de reproducción es un registro de complementos `SiteExtractor`. El orden integrado es flujo directo, Bilibili, Olevod y después HTML CMS genérico. La ruta genérica también recorre iframes del reproductor, lee configuraciones habituales y puede reproducir DASH `.mpd`.
 
 1. Crea una clase en `app/src/main/java/com/balecast/tv/extract/`:
 

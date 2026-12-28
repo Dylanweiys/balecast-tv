@@ -11,6 +11,7 @@ BaleCast TV(`com.balecast.tv`)는 Android TV용 광고 없는 LAN 동영상 플�
 - 휴대폰 웹 UI와 QR 코드: 같은 LAN에 있는 휴대폰에서 TV 주소를 열고, 링크를 붙여 넣어 TV로 보낼 수 있습니다.
 - 시리즈 단위 재생 기록과 이어보기: 같은 작품은 기록에 한 줄만 남고, 회차와 마지막 위치를 보여 줍니다.
 - 확장 가능한 `SiteExtractor` 플러그인 구조로 직접 스트림, Bilibili, 일반 CMS 플레이어, 사용자 지정 사이트를 지원합니다.
+- 범용 추출 엔진: iframe 자동 추적, 주요 웹 플레이어 설정, DASH `.mpd`, 핫링크 방지 헤더 전달, 보수적인 M3U8 광고 구간 제거를 지원합니다.
 - 실제 해상도를 확인하는 다중 소스 전환: 재생 가능한 회선을 검사하고 더 선명한 스트림을 우선합니다.
 - Android 7.0 이상을 지원하며 Conscrypt로 TLS 1.3을 사용합니다. 오래된 TV 펌웨어에서도 최신 HTTPS 페이지를 가져올 수 있습니다.
 - TV와 휴대폰 UI는 영어, 중국어 간체, 일본어, 한국어, 스페인어를 지원합니다.
@@ -18,13 +19,13 @@ BaleCast TV(`com.balecast.tv`)는 Android TV용 광고 없는 LAN 동영상 플�
 
 ## 설치
 
-1. 릴리스 첨부 파일에서 `balecast-tv-v1.1.0.apk`를 받거나 로컬에서 빌드합니다.
+1. 릴리스 첨부 파일에서 `balecast-tv-v1.2.0.apk`를 받거나 로컬에서 빌드합니다.
 2. Android TV에서 알 수 없는 출처 앱 설치를 허용합니다.
 3. ADB로 설치합니다.
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.1.0.apk
+adb install -r balecast-tv-v1.2.0.apk
 ```
 
 4. **BaleCast TV**를 실행합니다. 홈 화면에 LAN 주소와 QR 코드가 표시됩니다.
@@ -44,7 +45,7 @@ iOS 단축어는 `http://<TV_IP>:8080/play?url=<encoded-url>&title=<optional-tit
 
 ## 사용자 지정 SiteExtractor 추가
 
-재생 해석은 `SiteExtractor` 플러그인 등록 순서로 진행됩니다. 기본 순서는 직접 스트림, Bilibili, 일반 CMS HTML입니다.
+재생 해석은 `SiteExtractor` 플러그인 등록 순서로 진행됩니다. 기본 순서는 직접 스트림, Bilibili, Olevod, 일반 CMS HTML입니다. 일반 경로는 플레이어 iframe 추적, 주요 웹 플레이어 설정 해석, DASH `.mpd` 재생도 지원합니다.
 
 1. `app/src/main/java/com/balecast/tv/extract/`에 클래스를 만듭니다.
 

@@ -351,6 +351,8 @@ class WebViewSniffer(
                 if (window.player_data) return JSON.stringify(window.player_data);
                 var v = document.querySelector('video');
                 if (v && (v.currentSrc || v.src)) return String(v.currentSrc || v.src);
+                var source = document.querySelector('video source, source');
+                if (source && source.src) return String(source.src);
                 var iframe = document.querySelector('iframe');
                 if (iframe && iframe.src) return String(iframe.src);
               } catch (e) {}
