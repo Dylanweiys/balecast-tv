@@ -62,7 +62,7 @@ class QualityParserTest {
             #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2000000,RESOLUTION=1280x720
             2000k_1080/hls/index.m3u8
         """.trimIndent()
-        val quality = QualityParser.parse(playlist, "https://v3.qqqrst.com/index.m3u8")
+        val quality = QualityParser.parse(playlist, "https://cdn-b.example.com/index.m3u8")
         assertEquals(1080, quality.height)
         assertEquals("1080p", quality.label)
         assertEquals(2_000_000, quality.bandwidth)
@@ -75,7 +75,7 @@ class QualityParserTest {
             #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=1000000,RESOLUTION=1280x720
             1000k_720/hls/index.m3u8
         """.trimIndent()
-        val quality = QualityParser.parse(playlist, "https://v3.gghhij.com/index.m3u8")
+        val quality = QualityParser.parse(playlist, "https://cdn-a.example.com/index.m3u8")
         assertEquals(720, quality.height)
         assertEquals("720p", quality.label)
     }
@@ -167,14 +167,14 @@ class StreamProbeEvalTest {
 
 class SourceExtractorTest {
     @Test
-    fun discoversThanjuSiblingSourcesAndTabLabels() {
-        val html = thanjuHtml()
-        val sources = SourceExtractor.discover(html, "https://www.thanju.com/play/243/2-6.html")
+    fun discoversSiblingSourcesAndTabLabels() {
+        val html = cmsPlayerHtml()
+        val sources = SourceExtractor.discover(html, "https://stream.example.com/play/243/2-6.html")
         assertEquals(3, sources.size)
         assertEquals(listOf("看云", "无尽", "闪云"), sources.map { it.name })
-        assertEquals("https://www.thanju.com/play/243/1-6.html", sources[0].url)
-        assertEquals("https://www.thanju.com/play/243/2-6.html", sources[1].url)
-        assertEquals("https://www.thanju.com/play/243/3-6.html", sources[2].url)
+        assertEquals("https://stream.example.com/play/243/1-6.html", sources[0].url)
+        assertEquals("https://stream.example.com/play/243/2-6.html", sources[1].url)
+        assertEquals("https://stream.example.com/play/243/3-6.html", sources[2].url)
         assertTrue(sources[1].original)
         assertFalse(sources[0].original)
     }
@@ -191,34 +191,34 @@ class SourceExtractorTest {
             }
             append("</body></html>")
         }
-        val sources = SourceExtractor.discover(html, "https://xiaobao.example/vodplay/12345-2-3.html")
+        val sources = SourceExtractor.discover(html, "https://cms.example.com/vodplay/12345-2-3.html")
         assertEquals(2, sources.size)
-        assertEquals("https://xiaobao.example/vodplay/12345-1-3.html", sources[0].url)
-        assertEquals("https://xiaobao.example/vodplay/12345-2-3.html", sources[1].url)
+        assertEquals("https://cms.example.com/vodplay/12345-1-3.html", sources[0].url)
+        assertEquals("https://cms.example.com/vodplay/12345-2-3.html", sources[1].url)
         assertTrue(sources[1].original)
     }
 }
 
-class ThanjuMultiSourceResolveTest {
+class CmsMultiSourceResolveTest {
     @Test
     fun selectsPlayable1080ShanyunAndSwitchesPlaylist() {
         val pages = mapOf(
-            "https://www.thanju.com/play/243/1-6.html" to sourcePage(
+            "https://stream.example.com/play/243/1-6.html" to sourcePage(
                 source = 1,
-                stream = "https://yzzy.play-cdn12.com/share/abc/index.m3u8"
+                stream = "https://cdn-c.example.com/share/abc/index.m3u8"
             ),
-            "https://www.thanju.com/play/243/2-6.html" to sourcePage(
+            "https://stream.example.com/play/243/2-6.html" to sourcePage(
                 source = 2,
-                stream = "https://v3.gghhij.com/wjv3/index.m3u8"
+                stream = "https://cdn-a.example.com/wjv3/index.m3u8"
             ),
-            "https://www.thanju.com/play/243/3-6.html" to sourcePage(
+            "https://stream.example.com/play/243/3-6.html" to sourcePage(
                 source = 3,
-                stream = "https://v3.qqqrst.com/sYv3/index.m3u8"
+                stream = "https://cdn-b.example.com/sYv3/index.m3u8"
             )
         )
         val probes = mapOf(
-            "https://yzzy.play-cdn12.com/share/abc/index.m3u8" to ProbeResult(false, detail = "HTTP 403"),
-            "https://v3.gghhij.com/wjv3/index.m3u8" to StreamProbe.evaluate(
+            "https://cdn-c.example.com/share/abc/index.m3u8" to ProbeResult(false, detail = "HTTP 403"),
+            "https://cdn-a.example.com/wjv3/index.m3u8" to StreamProbe.evaluate(
                 200,
                 "application/vnd.apple.mpegurl",
                 """
@@ -226,9 +226,9 @@ class ThanjuMultiSourceResolveTest {
                     #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=1000000,RESOLUTION=1280x720
                     1000k_720/hls/index.m3u8
                 """.trimIndent(),
-                "https://v3.gghhij.com/wjv3/index.m3u8"
+                "https://cdn-a.example.com/wjv3/index.m3u8"
             ),
-            "https://v3.qqqrst.com/sYv3/index.m3u8" to StreamProbe.evaluate(
+            "https://cdn-b.example.com/sYv3/index.m3u8" to StreamProbe.evaluate(
                 200,
                 "application/vnd.apple.mpegurl",
                 """
@@ -236,18 +236,18 @@ class ThanjuMultiSourceResolveTest {
                     #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2000000,RESOLUTION=1280x720
                     2000k_1080/hls/index.m3u8
                 """.trimIndent(),
-                "https://v3.qqqrst.com/sYv3/index.m3u8"
+                "https://cdn-b.example.com/sYv3/index.m3u8"
             )
         )
         val resolver = PageResolver(
             fetcher = MapPageLoader(pages),
             prober = StreamProber { url, _ -> probes[url] ?: ProbeResult(false, detail = "missing") }
         )
-        val result = resolver.resolve("https://www.thanju.com/play/243/2-6.html")
+        val result = resolver.resolve("https://stream.example.com/play/243/2-6.html")
         assertTrue(result is ResolveResult.Found)
         val found = result as ResolveResult.Found
-        assertEquals("https://v3.qqqrst.com/sYv3/index.m3u8", found.streamUrl)
-        assertEquals("https://www.thanju.com/play/243/3-6.html", found.pageUrl)
+        assertEquals("https://cdn-b.example.com/sYv3/index.m3u8", found.streamUrl)
+        assertEquals("https://stream.example.com/play/243/3-6.html", found.pageUrl)
         assertEquals("闪云", found.sourceName)
         assertEquals("1080p", found.quality)
         assertEquals(16, found.playlist.episodes.size)
@@ -263,24 +263,24 @@ class ThanjuMultiSourceResolveTest {
     @Test
     fun honorsForcedSourceWithoutAutoSwitching() {
         val pages = mapOf(
-            "https://www.thanju.com/play/243/1-6.html" to sourcePage(1, "https://yzzy.play-cdn12.com/share/abc/index.m3u8"),
-            "https://www.thanju.com/play/243/2-6.html" to sourcePage(2, "https://v3.gghhij.com/wjv3/index.m3u8"),
-            "https://www.thanju.com/play/243/3-6.html" to sourcePage(3, "https://v3.qqqrst.com/sYv3/index.m3u8")
+            "https://stream.example.com/play/243/1-6.html" to sourcePage(1, "https://cdn-c.example.com/share/abc/index.m3u8"),
+            "https://stream.example.com/play/243/2-6.html" to sourcePage(2, "https://cdn-a.example.com/wjv3/index.m3u8"),
+            "https://stream.example.com/play/243/3-6.html" to sourcePage(3, "https://cdn-b.example.com/sYv3/index.m3u8")
         )
         val probes = mapOf(
-            "https://yzzy.play-cdn12.com/share/abc/index.m3u8" to ProbeResult(false, detail = "HTTP 403"),
-            "https://v3.gghhij.com/wjv3/index.m3u8" to ProbeResult(true, QualityInfo.fromHints(720, 1_000_000)),
-            "https://v3.qqqrst.com/sYv3/index.m3u8" to ProbeResult(true, QualityInfo.fromHints(1080, 2_000_000))
+            "https://cdn-c.example.com/share/abc/index.m3u8" to ProbeResult(false, detail = "HTTP 403"),
+            "https://cdn-a.example.com/wjv3/index.m3u8" to ProbeResult(true, QualityInfo.fromHints(720, 1_000_000)),
+            "https://cdn-b.example.com/sYv3/index.m3u8" to ProbeResult(true, QualityInfo.fromHints(1080, 2_000_000))
         )
         val resolver = PageResolver(
             fetcher = MapPageLoader(pages),
             prober = StreamProber { url, _ -> probes.getValue(url) }
         )
-        val result = resolver.resolve("https://www.thanju.com/play/243/2-6.html", forceSource = true)
+        val result = resolver.resolve("https://stream.example.com/play/243/2-6.html", forceSource = true)
         val found = result as ResolveResult.Found
-        assertEquals("https://www.thanju.com/play/243/2-6.html", found.pageUrl)
+        assertEquals("https://stream.example.com/play/243/2-6.html", found.pageUrl)
         assertEquals("无尽", found.sourceName)
-        assertEquals("https://v3.gghhij.com/wjv3/index.m3u8", found.streamUrl)
+        assertEquals("https://cdn-a.example.com/wjv3/index.m3u8", found.streamUrl)
     }
 }
 
@@ -293,11 +293,11 @@ private class MapPageLoader(
     }
 }
 
-private fun thanjuHtml(): String = sourcePage(2, "https://v3.gghhij.com/wjv3/index.m3u8")
+private fun cmsPlayerHtml(): String = sourcePage(2, "https://cdn-a.example.com/wjv3/index.m3u8")
 
 private fun sourcePage(source: Int, stream: String): String {
     return buildString {
-        append("<html><head><title>信号-第06集</title></head><body>")
+        append("<html><head><title>示例剧集-第06集</title></head><body>")
         append("<a href=\"#player1\">看云</a>")
         append("<a href=\"#player2\">无尽</a>")
         append("<a href=\"#player3\">闪云</a>")

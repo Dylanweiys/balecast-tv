@@ -11,7 +11,7 @@ class BilibiliPlaylistParserTest {
             {
               "code": 0,
               "data": {
-                "bvid": "BV1xx411c7mD",
+                "bvid": "BV1000000002",
                 "pages": [
                   {"page": 1, "part": "片头"},
                   {"page": 2, "part": "正片"},
@@ -22,13 +22,13 @@ class BilibiliPlaylistParserTest {
         """.trimIndent()
         val playlist = BilibiliPlaylistParser.fromViewJson(
             json,
-            "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
+            "https://www.bilibili.com/video/BV1000000002?p=2"
         )
         assertEquals(3, playlist.episodes.size)
         assertEquals(1, playlist.currentEpisodeIndex)
         assertEquals("P1 片头", playlist.episodes[0].title)
         assertEquals("P2 正片", playlist.episodes[1].title)
-        assertEquals("https://www.bilibili.com/video/BV1xx411c7mD?p=2", playlist.episodes[1].url)
+        assertEquals("https://www.bilibili.com/video/BV1000000002?p=2", playlist.episodes[1].url)
         assertTrue(playlist.episodes[1].current)
     }
 
@@ -132,7 +132,7 @@ class BilibiliPlaylistParserTest {
             {
               "code": 0,
               "data": {
-                "bvid": "BV1vfC4zfEPB",
+                "bvid": "BV1000000001",
                 "title": "十六集测试",
                 "cid": 1001,
                 "pages": [$pages]
@@ -141,19 +141,19 @@ class BilibiliPlaylistParserTest {
         """.trimIndent()
         val playlist = BilibiliPlaylistParser.fromViewJson(
             viewJson,
-            "https://m.bilibili.com/video/BV1vfC4zfEPB?p=2"
+            "https://m.bilibili.com/video/BV1000000001?p=2"
         )
         assertEquals(16, playlist.episodes.size)
         assertEquals(1, playlist.currentEpisodeIndex)
         assertEquals("第2集", playlist.episodes[1].title)
-        assertEquals("https://www.bilibili.com/video/BV1vfC4zfEPB?p=2", playlist.episodes[1].url)
+        assertEquals("https://www.bilibili.com/video/BV1000000001?p=2", playlist.episodes[1].url)
         assertEquals(1002L, BilibiliPlaylistParser.cidForPage(viewJson, 2))
         assertEquals("十六集测试", BilibiliPlaylistParser.titleOf(viewJson))
         val meta = BilibiliPlaylistParser.seriesMetaFromView(
             viewJson,
-            "https://m.bilibili.com/video/BV1vfC4zfEPB?p=6"
+            "https://m.bilibili.com/video/BV1000000001?p=6"
         )
-        assertEquals("bilibili:bv:bv1vfc4zfepb", meta.seriesKey)
+        assertEquals("bilibili:bv:bv1000000001", meta.seriesKey)
         assertEquals("十六集测试", meta.seriesTitle)
         assertEquals("第6集", meta.episodeLabel)
 
@@ -163,10 +163,10 @@ class BilibiliPlaylistParserTest {
               "data": {
                 "durl": [
                   {
-                    "url": "https://upos.bilivideo.com/primary.mp4",
+                    "url": "https://cdn-play.example.com/primary.mp4",
                     "backup_url": [
-                      "https://upos.bilivideo.com/backup1.mp4",
-                      "https://upos.bilivideo.com/backup2.mp4"
+                      "https://cdn-play.example.com/backup1.mp4",
+                      "https://cdn-play.example.com/backup2.mp4"
                     ]
                   }
                 ]
@@ -175,9 +175,9 @@ class BilibiliPlaylistParserTest {
         """.trimIndent()
         assertEquals(
             listOf(
-                "https://upos.bilivideo.com/primary.mp4",
-                "https://upos.bilivideo.com/backup1.mp4",
-                "https://upos.bilivideo.com/backup2.mp4"
+                "https://cdn-play.example.com/primary.mp4",
+                "https://cdn-play.example.com/backup1.mp4",
+                "https://cdn-play.example.com/backup2.mp4"
             ),
             BilibiliPlaylistParser.playUrls(playJson)
         )
@@ -186,11 +186,11 @@ class BilibiliPlaylistParserTest {
     @Test
     fun parsesInitialStateFallback() {
         val html = """
-            <html><script>window.__INITIAL_STATE__={"videoData":{"bvid":"BV1xx411c7mD","pages":[{"page":1,"part":"上"},{"page":2,"part":"下"}]}};</script></html>
+            <html><script>window.__INITIAL_STATE__={"videoData":{"bvid":"BV1000000002","pages":[{"page":1,"part":"上"},{"page":2,"part":"下"}]}};</script></html>
         """.trimIndent()
         val playlist = BilibiliPlaylistParser.fromInitialState(
             html,
-            "https://m.bilibili.com/video/BV1xx411c7mD?p=1"
+            "https://m.bilibili.com/video/BV1000000002?p=1"
         )
         assertEquals(2, playlist.episodes.size)
         assertEquals("P2 下", playlist.episodes[1].title)

@@ -15,12 +15,12 @@ class WebViewSniffGuardTest {
 
     @Test
     fun blocksBilibiliAndOtherAppSchemes() {
-        assertTrue(WebViewSniffGuard.shouldBlockNavigation("bilibili://video/BV1vfC4zfEPB"))
+        assertTrue(WebViewSniffGuard.shouldBlockNavigation("bilibili://video/BV1000000001"))
         assertTrue(WebViewSniffGuard.shouldBlockNavigation("intent://play#Intent;end"))
         assertTrue(WebViewSniffGuard.shouldBlockNavigation("market://details?id=tv.danmaku.bili"))
         assertTrue(WebViewSniffGuard.shouldBlockNavigation("tel:10086"))
         assertTrue(WebViewSniffGuard.shouldBlockNavigation("mailto:tv@example.com"))
-        assertFalse(WebViewSniffGuard.shouldBlockNavigation("https://m.bilibili.com/video/BV1vfC4zfEPB"))
+        assertFalse(WebViewSniffGuard.shouldBlockNavigation("https://m.bilibili.com/video/BV1000000001"))
         assertFalse(WebViewSniffGuard.shouldBlockNavigation("http://example.com/play"))
         assertFalse(WebViewSniffGuard.shouldBlockNavigation("about:blank"))
     }

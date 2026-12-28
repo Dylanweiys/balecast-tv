@@ -7,10 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackTitleTest {
-    private val urlP1 = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1"
-    private val urlP6 = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=6"
-    private val webpageTitle = "【信号 第一季】全16集 4K超清未删减完整版"
-    private val customTitle = "我的信号"
+    private val urlP1 = "https://www.bilibili.com/video/BV1000000001?p=1"
+    private val urlP6 = "https://www.bilibili.com/video/BV1000000001?p=6"
+    private val webpageTitle = "示例剧集 第一季 Sample Series"
+    private val customTitle = "我的示例剧集"
 
     @Test
     fun customTitleBeatsExtractedAndUrlFallback() {
@@ -26,14 +26,14 @@ class PlaybackTitleTest {
     @Test
     fun blankIncomingTitleUsesExtractedThenUrlFallback() {
         val blank = PlaybackTitle.decide("  ", false, "", "", false, null, urlP1)
-        assertEquals("Bilibili BV1vfC4zfEPB", blank.title)
+        assertEquals("Bilibili BV1000000001", blank.title)
         assertFalse(blank.customTitle)
         assertEquals(
             webpageTitle,
             PlaybackTitle.afterExtraction(false, blank.title, webpageTitle, webpageTitle, urlP1)
         )
         assertEquals(
-            "Bilibili BV1vfC4zfEPB",
+            "Bilibili BV1000000001",
             PlaybackTitle.afterExtraction(false, blank.title, "  ", null, urlP1)
         )
     }

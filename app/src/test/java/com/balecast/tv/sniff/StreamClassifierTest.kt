@@ -24,7 +24,7 @@ class StreamClassifierTest {
 
     @Test
     fun webpageIsNotDirectStream() {
-        val page = "https://www.xiaobao.example/vod/123.html"
+        val page = "https://www.cms.example.com/vod/123.html"
         assertFalse(StreamClassifier.isDirectStream(page))
         assertEquals(StreamKind.UNKNOWN, StreamClassifier.classify(page, null))
     }
@@ -36,7 +36,7 @@ class StreamClassifierTest {
             StreamClassifier.classify("https://cdn.example.com/play?id=9", "application/vnd.apple.mpegurl")
         )
         assertFalse(StreamClassifier.looksLikeHls("https://player.example/api?url=https://cdn.example/a.m3u8"))
-        assertFalse(StreamClassifier.isDirectStream("https://s.thanju.com/m3u8dp.php?url=https://v3.gghhij.com/video/index.m3u8"))
+        assertFalse(StreamClassifier.isDirectStream("https://player.example.com/m3u8dp.php?url=https://cdn-a.example.com/video/index.m3u8"))
     }
 
     @Test

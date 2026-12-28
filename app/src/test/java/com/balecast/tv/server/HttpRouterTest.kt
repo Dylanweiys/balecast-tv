@@ -153,12 +153,12 @@ class HttpRouterTest {
             req(
                 "POST",
                 "/api/play",
-                body = """{"url":"https://www.thanju.com/play/243/3-6.html","forceSource":true}""",
+                body = """{"url":"https://stream.example.com/play/243/3-6.html","forceSource":true}""",
                 contentType = "application/json"
             )
         )
         assertEquals(200, forced.status)
-        assertEquals("https://www.thanju.com/play/243/3-6.html", gateway.lastUrl)
+        assertEquals("https://stream.example.com/play/243/3-6.html", gateway.lastUrl)
         assertEquals(true, gateway.lastForceSource)
 
         val get = router.route(

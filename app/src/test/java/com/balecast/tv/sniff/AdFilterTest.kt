@@ -25,7 +25,7 @@ class AdFilterTest {
     @Test
     fun keepsRealPlaybackUrls() {
         assertFalse(AdFilter.shouldReject("https://cdn.example.com/hls/index.m3u8?token=1"))
-        assertFalse(AdFilter.shouldReject("https://vod.oule.example/play/abc.mp4"))
-        assertFalse(AdFilter.isAdOrTracker("https://xiaobao.example/vod/123.html"))
+        assertFalse(AdFilter.shouldReject("https://vod.example.com/play/abc.mp4"))
+        assertFalse(AdFilter.isAdOrTracker("https://cms.example.com/vod/123.html"))
     }
 }

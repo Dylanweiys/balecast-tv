@@ -9,26 +9,26 @@ class HistoryStoreTest {
     @Test
     fun switchingBilibiliPagesKeepsSingleSeriesHistory() {
         val store = HistoryStore(MemoryHistoryPersistence())
-        val seriesTitle = "【信号 第一季】全16集 4K超清未删减完整版"
+        val seriesTitle = "示例剧集 第一季 Sample Series"
         store.upsert(
             HistoryWrite(
                 title = seriesTitle,
-                url = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1",
-                seriesKey = "bilibili:bv:bv1vfc4zfepb",
+                url = "https://www.bilibili.com/video/BV1000000001?p=1",
+                seriesKey = "bilibili:bv:bv1000000001",
                 seriesTitle = seriesTitle,
                 episodeLabel = "第一季1",
-                relatedUrls = (1..16).map { "https://www.bilibili.com/video/BV1vfC4zfEPB?p=$it" },
+                relatedUrls = (1..16).map { "https://www.bilibili.com/video/BV1000000001?p=$it" },
                 playedAt = 1L
             )
         )
         store.upsert(
             HistoryWrite(
                 title = seriesTitle,
-                url = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=6",
-                seriesKey = "bilibili:bv:bv1vfc4zfepb",
+                url = "https://www.bilibili.com/video/BV1000000001?p=6",
+                seriesKey = "bilibili:bv:bv1000000001",
                 seriesTitle = seriesTitle,
                 episodeLabel = "第一季6",
-                relatedUrls = (1..16).map { "https://www.bilibili.com/video/BV1vfC4zfEPB?p=$it" },
+                relatedUrls = (1..16).map { "https://www.bilibili.com/video/BV1000000001?p=$it" },
                 positionMs = 330_000L,
                 durationMs = 6_430_000L,
                 playedAt = 2L
@@ -38,7 +38,7 @@ class HistoryStoreTest {
         assertEquals(1, items.size)
         assertEquals(seriesTitle, items[0].title)
         assertEquals("第一季6", items[0].episodeLabel)
-        assertEquals("https://www.bilibili.com/video/BV1vfC4zfEPB?p=6", items[0].url)
+        assertEquals("https://www.bilibili.com/video/BV1000000001?p=6", items[0].url)
         assertEquals(330_000L, items[0].positionMs)
         assertEquals(6_430_000L, items[0].durationMs)
     }
@@ -49,13 +49,13 @@ class HistoryStoreTest {
         store.upsert(
             HistoryWrite(
                 title = "测试剧集",
-                url = "https://www.thanju.com/play/243/2-6.html",
+                url = "https://stream.example.com/play/243/2-6.html",
                 seriesTitle = "测试剧集",
                 episodeLabel = "第06集",
                 relatedUrls = listOf(
-                    "https://www.thanju.com/play/243/2-6.html",
-                    "https://www.thanju.com/play/243/2-7.html",
-                    "https://www.thanju.com/play/243/3-6.html"
+                    "https://stream.example.com/play/243/2-6.html",
+                    "https://stream.example.com/play/243/2-7.html",
+                    "https://stream.example.com/play/243/3-6.html"
                 ),
                 playedAt = 1L
             )
@@ -63,7 +63,7 @@ class HistoryStoreTest {
         store.upsert(
             HistoryWrite(
                 title = "测试剧集",
-                url = "https://www.thanju.com/play/243/2-7.html",
+                url = "https://stream.example.com/play/243/2-7.html",
                 seriesTitle = "测试剧集",
                 episodeLabel = "第07集",
                 playedAt = 2L
@@ -72,7 +72,7 @@ class HistoryStoreTest {
         store.upsert(
             HistoryWrite(
                 title = "测试剧集",
-                url = "https://www.thanju.com/play/243/3-6.html",
+                url = "https://stream.example.com/play/243/3-6.html",
                 seriesTitle = "测试剧集",
                 episodeLabel = "第06集",
                 playedAt = 3L
@@ -80,7 +80,7 @@ class HistoryStoreTest {
         )
         val items = store.list()
         assertEquals(1, items.size)
-        assertEquals("https://www.thanju.com/play/243/3-6.html", items[0].url)
+        assertEquals("https://stream.example.com/play/243/3-6.html", items[0].url)
         assertEquals("测试剧集", items[0].title)
         assertEquals("第06集", items[0].episodeLabel)
         assertTrue(store.delete(items[0].url))
@@ -91,16 +91,16 @@ class HistoryStoreTest {
     fun loadingLegacyDuplicateSeriesHistoryDeduplicatesNewestEpisode() {
         val legacy = """
             [
-              {"title":"【信号 第一季】全16集","url":"https://www.bilibili.com/video/BV1vfC4zfEPB?p=6","playedAt":20,"episodeLabel":"第一季6"},
-              {"title":"【信号 第一季】全16集","url":"https://m.bilibili.com/video/BV1vfC4zfEPB?p=1","playedAt":10}
+              {"title":"示例剧集 第一季","url":"https://www.bilibili.com/video/BV1000000001?p=6","playedAt":20,"episodeLabel":"第一季6"},
+              {"title":"示例剧集 第一季","url":"https://m.bilibili.com/video/BV1000000001?p=1","playedAt":10}
             ]
         """.trimIndent()
         val store = HistoryStore(MemoryHistoryPersistence(legacy))
         val items = store.list()
         assertEquals(1, items.size)
-        assertEquals("https://www.bilibili.com/video/BV1vfC4zfEPB?p=6", items[0].url)
-        assertEquals("【信号 第一季】全16集", items[0].title)
-        assertEquals("bilibili:bv:bv1vfc4zfepb", items[0].seriesKey)
+        assertEquals("https://www.bilibili.com/video/BV1000000001?p=6", items[0].url)
+        assertEquals("示例剧集 第一季", items[0].title)
+        assertEquals("bilibili:bv:bv1000000001", items[0].seriesKey)
         assertEquals(20L, items[0].playedAt)
     }
 
@@ -144,18 +144,18 @@ class HistoryStoreTest {
     @Test
     fun customTitleSurvivesExtractionEpisodeSwitchAndProgressSave() {
         val store = HistoryStore(MemoryHistoryPersistence())
-        val urlP1 = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1"
-        val urlP6 = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=6"
-        val customTitle = "我的信号"
-        val webpageTitle = "【信号 第一季】全16集 4K超清未删减完整版"
-        val related = (1..16).map { "https://www.bilibili.com/video/BV1vfC4zfEPB?p=$it" }
+        val urlP1 = "https://www.bilibili.com/video/BV1000000001?p=1"
+        val urlP6 = "https://www.bilibili.com/video/BV1000000001?p=6"
+        val customTitle = "我的示例剧集"
+        val webpageTitle = "示例剧集 第一季 Sample Series"
+        val related = (1..16).map { "https://www.bilibili.com/video/BV1000000001?p=$it" }
 
         val pushed = PlaybackTitle.decide(customTitle, false, "", "", false, null, urlP1)
         store.upsert(
             HistoryWrite(
                 title = pushed.title,
                 url = urlP1,
-                seriesKey = "bilibili:bv:bv1vfc4zfepb",
+                seriesKey = "bilibili:bv:bv1000000001",
                 seriesTitle = pushed.title,
                 episodeLabel = "第一季1",
                 relatedUrls = related,
@@ -175,7 +175,7 @@ class HistoryStoreTest {
             HistoryWrite(
                 title = afterExtract,
                 url = urlP1,
-                seriesKey = "bilibili:bv:bv1vfc4zfepb",
+                seriesKey = "bilibili:bv:bv1000000001",
                 seriesTitle = webpageTitle,
                 episodeLabel = "第一季1",
                 relatedUrls = related,
@@ -198,7 +198,7 @@ class HistoryStoreTest {
             HistoryWrite(
                 title = switched.title,
                 url = urlP6,
-                seriesKey = "bilibili:bv:bv1vfc4zfepb",
+                seriesKey = "bilibili:bv:bv1000000001",
                 seriesTitle = webpageTitle,
                 episodeLabel = "第一季6",
                 relatedUrls = related,
@@ -221,8 +221,8 @@ class HistoryStoreTest {
     @Test
     fun blankTitleUsesExtractedWebpageSeriesTitle() {
         val store = HistoryStore(MemoryHistoryPersistence())
-        val url = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1"
-        val webpageTitle = "【信号 第一季】全16集 4K超清未删减完整版"
+        val url = "https://www.bilibili.com/video/BV1000000001?p=1"
+        val webpageTitle = "示例剧集 第一季 Sample Series"
         val pushed = PlaybackTitle.decide("  ", false, "", "", false, null, url)
         store.upsert(
             HistoryWrite(
@@ -252,7 +252,7 @@ class HistoryStoreTest {
     @Test
     fun blankTitleFallsBackToUrlWhenExtractionHasNoTitle() {
         val store = HistoryStore(MemoryHistoryPersistence())
-        val url = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1"
+        val url = "https://www.bilibili.com/video/BV1000000001?p=1"
         val pushed = PlaybackTitle.decide(null, false, "", "", false, null, url)
         store.upsert(
             HistoryWrite(
@@ -275,14 +275,14 @@ class HistoryStoreTest {
         )
         val items = store.list()
         assertEquals(1, items.size)
-        assertEquals("Bilibili BV1vfC4zfEPB", items[0].title)
+        assertEquals("Bilibili BV1000000001", items[0].title)
         assertFalse(items[0].customTitle)
     }
 
     @Test
     fun laterCustomTitleUpdatesExistingSeriesHistory() {
         val store = HistoryStore(MemoryHistoryPersistence())
-        val url = "https://www.bilibili.com/video/BV1vfC4zfEPB?p=1"
+        val url = "https://www.bilibili.com/video/BV1000000001?p=1"
         store.upsert(
             HistoryWrite(
                 title = "旧自定义标题",
@@ -296,7 +296,7 @@ class HistoryStoreTest {
             HistoryWrite(
                 title = "新自定义标题",
                 url = url,
-                seriesTitle = "【信号 第一季】全16集",
+                seriesTitle = "示例剧集 第一季",
                 customTitle = true,
                 playedAt = 2L
             )

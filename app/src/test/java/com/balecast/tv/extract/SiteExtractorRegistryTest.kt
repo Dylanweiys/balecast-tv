@@ -11,9 +11,9 @@ class SiteExtractorRegistryTest {
         val registry = SiteExtractorRegistry.default()
         assertEquals(listOf("direct", "bilibili", "generic-cms"), registry.ids())
         assertEquals("direct", registry.extractorFor("https://cdn.example.com/a.mp4")?.id)
-        assertEquals("bilibili", registry.extractorFor("https://m.bilibili.com/video/BV1vfC4zfEPB")?.id)
+        assertEquals("bilibili", registry.extractorFor("https://m.bilibili.com/video/BV1000000001")?.id)
         assertEquals("bilibili", registry.extractorFor("https://b23.tv/abcdef")?.id)
-        assertEquals("generic-cms", registry.extractorFor("https://www.thanju.com/play/243/2-6.html")?.id)
+        assertEquals("generic-cms", registry.extractorFor("https://stream.example.com/play/243/2-6.html")?.id)
     }
 
     @Test
@@ -25,7 +25,7 @@ class SiteExtractorRegistryTest {
             {
               "code": 0,
               "data": {
-                "bvid": "BV1vfC4zfEPB",
+                "bvid": "BV1000000001",
                 "title": "十六集测试",
                 "cid": 1001,
                 "pages": [$pages]
@@ -38,16 +38,16 @@ class SiteExtractorRegistryTest {
               "data": {
                 "durl": [
                   {
-                    "url": "https://upos.bilivideo.com/primary.mp4",
-                    "backup_url": ["https://upos.bilivideo.com/backup1.mp4"]
+                    "url": "https://cdn-play.example.com/primary.mp4",
+                    "backup_url": ["https://cdn-play.example.com/backup1.mp4"]
                   }
                 ]
               }
             }
         """.trimIndent()
         val pagesMap = mapOf(
-            "https://api.bilibili.com/x/web-interface/view?bvid=BV1vfC4zfEPB" to viewJson,
-            "https://api.bilibili.com/x/player/playurl?bvid=BV1vfC4zfEPB&cid=1002&qn=80&fnval=1&platform=html5&high_quality=1" to playJson
+            "https://api.bilibili.com/x/web-interface/view?bvid=BV1000000001" to viewJson,
+            "https://api.bilibili.com/x/player/playurl?bvid=BV1000000001&cid=1002&qn=80&fnval=1&platform=html5&high_quality=1" to playJson
         )
         val resolver = PageResolver(
             fetcher = RegistryPageLoader(pagesMap),
@@ -56,18 +56,18 @@ class SiteExtractorRegistryTest {
                 ProbeResult(true, QualityInfo.fromHints(1080, 2_000_000), body = url)
             }
         )
-        val result = resolver.resolve("https://m.bilibili.com/video/BV1vfC4zfEPB?p=2")
+        val result = resolver.resolve("https://m.bilibili.com/video/BV1000000001?p=2")
         assertTrue(result is ResolveResult.Found)
         val found = result as ResolveResult.Found
-        assertEquals("https://upos.bilivideo.com/primary.mp4", found.streamUrl)
+        assertEquals("https://cdn-play.example.com/primary.mp4", found.streamUrl)
         assertEquals("十六集测试", found.title)
-        assertEquals("https://www.bilibili.com/video/BV1vfC4zfEPB?p=2", found.pageUrl)
+        assertEquals("https://www.bilibili.com/video/BV1000000001?p=2", found.pageUrl)
         assertEquals(16, found.playlist.episodes.size)
         assertEquals(1, found.playlist.currentEpisodeIndex)
         assertEquals("https://www.bilibili.com/", found.referer)
         assertTrue(found.userAgent.contains("Windows NT"))
         assertFalse(found.streamUrl.contains("m.bilibili.com"))
-        assertEquals("bilibili:bv:bv1vfc4zfepb", found.seriesKey)
+        assertEquals("bilibili:bv:bv1000000001", found.seriesKey)
         assertEquals("十六集测试", found.seriesTitle)
         assertEquals("第2集", found.episodeLabel)
     }
@@ -78,7 +78,7 @@ class SiteExtractorRegistryTest {
             {
               "code": 0,
               "data": {
-                "bvid": "BV1vfC4zfEPB",
+                "bvid": "BV1000000001",
                 "title": "备用线路",
                 "cid": 42,
                 "pages": [{"page":1,"part":"正片","cid":42}]
@@ -91,8 +91,8 @@ class SiteExtractorRegistryTest {
               "data": {
                 "durl": [
                   {
-                    "url": "https://upos.bilivideo.com/primary.mp4",
-                    "backup_url": ["https://upos.bilivideo.com/backup1.mp4"]
+                    "url": "https://cdn-play.example.com/primary.mp4",
+                    "backup_url": ["https://cdn-play.example.com/backup1.mp4"]
                   }
                 ]
               }
@@ -101,8 +101,8 @@ class SiteExtractorRegistryTest {
         val resolver = PageResolver(
             fetcher = RegistryPageLoader(
                 mapOf(
-                    "https://api.bilibili.com/x/web-interface/view?bvid=BV1vfC4zfEPB" to viewJson,
-                    "https://api.bilibili.com/x/player/playurl?bvid=BV1vfC4zfEPB&cid=42&qn=80&fnval=1&platform=html5&high_quality=1" to playJson
+                    "https://api.bilibili.com/x/web-interface/view?bvid=BV1000000001" to viewJson,
+                    "https://api.bilibili.com/x/player/playurl?bvid=BV1000000001&cid=42&qn=80&fnval=1&platform=html5&high_quality=1" to playJson
                 )
             ),
             prober = StreamProber { url, _ ->
@@ -110,8 +110,8 @@ class SiteExtractorRegistryTest {
                 else ProbeResult(true, QualityInfo.fromHints(720, 1_000_000))
             }
         )
-        val found = resolver.resolve("https://www.bilibili.com/video/BV1vfC4zfEPB") as ResolveResult.Found
-        assertEquals("https://upos.bilivideo.com/backup1.mp4", found.streamUrl)
+        val found = resolver.resolve("https://www.bilibili.com/video/BV1000000001") as ResolveResult.Found
+        assertEquals("https://cdn-play.example.com/backup1.mp4", found.streamUrl)
     }
 }
 

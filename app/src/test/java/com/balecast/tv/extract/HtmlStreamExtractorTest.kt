@@ -11,24 +11,24 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 
 class HtmlStreamExtractorTest {
-    private val thanjuHtml = """
-        <html><head><title>信号-第06集在线观看－韩剧网</title></head>
+    private val cmsPlayerHtml = """
+        <html><head><title>示例剧集-第06集在线观看</title></head>
         <body>
-        <script>var cms_player = {"yun":true,"url":"https:\/\/v3.gghhij.com\/wjv3\/202308\/22\/LVb1T9WxNT2\/video\/index.m3u8","copyright":0,"name":"wjm3u8","jiexi":"","time":10,"buffer":"","pause":"","next_path":"\/play\/243\/2-7.html","next_url":"https:\/\/v3.gghhij.com\/wjv3\/202308\/22\/1WNf23zYeV2\/video\/index.m3u8"};</script>
+        <script>var cms_player = {"yun":true,"url":"https:\/\/cdn-a.example.com\/wjv3\/202308\/22\/sampleClipA\/video\/index.m3u8","copyright":0,"name":"wjm3u8","jiexi":"","time":10,"buffer":"","pause":"","next_path":"\/play\/243\/2-7.html","next_url":"https:\/\/cdn-a.example.com\/wjv3\/202308\/22\/sampleClipB\/video\/index.m3u8"};</script>
         <script type="text/javascript" src="/Public/player/wjm3u8.js"></script>
         </body></html>
     """.trimIndent()
 
     @Test
-    fun extractsThanjuCmsPlayerUrlNotNextUrl() {
-        val extracted = HtmlStreamExtractor.extract(thanjuHtml, "https://www.thanju.com/play/243/2-6.html")
-        assertEquals("信号-第06集在线观看－韩剧网", extracted.title)
+    fun extractsCmsPlayerUrlNotNextUrl() {
+        val extracted = HtmlStreamExtractor.extract(cmsPlayerHtml, "https://stream.example.com/play/243/2-6.html")
+        assertEquals("示例剧集-第06集在线观看", extracted.title)
         assertEquals(
-            "https://v3.gghhij.com/wjv3/202308/22/LVb1T9WxNT2/video/index.m3u8",
+            "https://cdn-a.example.com/wjv3/202308/22/sampleClipA/video/index.m3u8",
             extracted.streamUrl
         )
         assertEquals("cms_player", extracted.source)
-        assertFalse(extracted.streamUrl!!.contains("1WNf23zYeV2"))
+        assertFalse(extracted.streamUrl!!.contains("sampleClipB"))
     }
 
     @Test
@@ -74,18 +74,18 @@ class HtmlStreamExtractorTest {
     fun extractsIframeQueryUrl() {
         val html = """
             <title>iframe page</title>
-            <iframe src="https://s.thanju.com/m3u8dp.php?url=https://v3.gghhij.com/wjv3/202308/22/LVb1T9WxNT2/video/index.m3u8"></iframe>
+            <iframe src="https://player.example.com/m3u8dp.php?url=https://cdn-a.example.com/wjv3/202308/22/sampleClipA/video/index.m3u8"></iframe>
         """.trimIndent()
         val extracted = HtmlStreamExtractor.extract(html)
         assertEquals(
-            "https://v3.gghhij.com/wjv3/202308/22/LVb1T9WxNT2/video/index.m3u8",
+            "https://cdn-a.example.com/wjv3/202308/22/sampleClipA/video/index.m3u8",
             extracted.streamUrl
         )
         assertEquals("iframe", extracted.source)
         assertEquals(
-            "https://v3.gghhij.com/wjv3/202308/22/LVb1T9WxNT2/video/index.m3u8",
+            "https://cdn-a.example.com/wjv3/202308/22/sampleClipA/video/index.m3u8",
             HtmlStreamExtractor.nestedStreamFromUrl(
-                "https://s.thanju.com/m3u8dp.php?url=https://v3.gghhij.com/wjv3/202308/22/LVb1T9WxNT2/video/index.m3u8"
+                "https://player.example.com/m3u8dp.php?url=https://cdn-a.example.com/wjv3/202308/22/sampleClipA/video/index.m3u8"
             )
         )
     }
@@ -93,7 +93,7 @@ class HtmlStreamExtractorTest {
     @Test
     fun extractsTitleAndIgnoresNextUrlWhenScanningHtml() {
         val html = """
-            <html><head><title>  流浪地球 &amp; 第2集  </title></head>
+            <html><head><title>  示例影片 &amp; 第2集  </title></head>
             <body>
             <script>
               var next_url = "https://cdn.example.com/next/index.m3u8";
@@ -101,7 +101,7 @@ class HtmlStreamExtractorTest {
             </script>
             </body></html>
         """.trimIndent()
-        assertEquals("流浪地球 & 第2集", HtmlStreamExtractor.extractTitle(html))
+        assertEquals("示例影片 & 第2集", HtmlStreamExtractor.extractTitle(html))
         val extracted = HtmlStreamExtractor.extract(html)
         assertEquals("https://cdn.example.com/now/index.m3u8", extracted.streamUrl)
         assertNotNull(extracted.title)

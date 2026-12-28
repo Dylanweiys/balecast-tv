@@ -7,7 +7,7 @@ import org.junit.Test
 
 class EpisodeExtractorTest {
     @Test
-    fun extractsOnlyCurrentThanjuSourceEpisodes() {
+    fun extractsOnlyCurrentSourceEpisodes() {
         val html = buildString {
             append("<html><body>")
             for (source in 1..3) {
@@ -21,13 +21,13 @@ class EpisodeExtractorTest {
             append("<script>var cms_player = {\"url\":\"https://cdn.example/index.m3u8\",\"next_path\":\"/play/243/2-7.html\"};</script>")
             append("</body></html>")
         }
-        val playlist = EpisodeExtractor.extract(html, "https://www.thanju.com/play/243/2-6.html")
+        val playlist = EpisodeExtractor.extract(html, "https://stream.example.com/play/243/2-6.html")
         assertEquals(16, playlist.episodes.size)
         assertEquals(5, playlist.currentEpisodeIndex)
         assertTrue(playlist.episodes.all { it.url.contains("/play/243/2-") })
         assertFalse(playlist.episodes.any { it.url.contains("/play/243/1-") || it.url.contains("/play/243/3-") })
-        assertEquals("https://www.thanju.com/play/243/2-1.html", playlist.episodes.first().url)
-        assertEquals("https://www.thanju.com/play/243/2-16.html", playlist.episodes.last().url)
+        assertEquals("https://stream.example.com/play/243/2-1.html", playlist.episodes.first().url)
+        assertEquals("https://stream.example.com/play/243/2-16.html", playlist.episodes.last().url)
         assertEquals("06", playlist.episodes[5].title)
         assertTrue(playlist.episodes[5].current)
         assertEquals(1, playlist.episodes.count { it.current })
@@ -44,12 +44,12 @@ class EpisodeExtractorTest {
             }
             append("</body></html>")
         }
-        val playlist = EpisodeExtractor.extract(html, "https://xiaobao.example/vodplay/12345-2-3.html")
+        val playlist = EpisodeExtractor.extract(html, "https://cms.example.com/vodplay/12345-2-3.html")
         assertEquals(8, playlist.episodes.size)
         assertEquals(2, playlist.currentEpisodeIndex)
         assertTrue(playlist.episodes.all { it.url.contains("/vodplay/12345-2-") })
         assertFalse(playlist.episodes.any { it.url.contains("/vodplay/12345-1-") })
-        assertEquals("https://xiaobao.example/vodplay/12345-2-3.html", playlist.episodes[2].url)
+        assertEquals("https://cms.example.com/vodplay/12345-2-3.html", playlist.episodes[2].url)
         assertTrue(playlist.episodes[2].current)
     }
 
@@ -61,9 +61,9 @@ class EpisodeExtractorTest {
             <script>var cms_player = {"url":"https://cdn.example/a.m3u8","next_path":"\/play\/243\/2-7.html"};</script>
             </body></html>
         """.trimIndent()
-        val playlist = EpisodeExtractor.extract(html, "https://www.thanju.com/play/243/2-6.html")
+        val playlist = EpisodeExtractor.extract(html, "https://stream.example.com/play/243/2-6.html")
         assertEquals(2, playlist.episodes.size)
         assertEquals(0, playlist.currentEpisodeIndex)
-        assertEquals("https://www.thanju.com/play/243/2-7.html", playlist.episodes[1].url)
+        assertEquals("https://stream.example.com/play/243/2-7.html", playlist.episodes[1].url)
     }
 }
