@@ -44,6 +44,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private lateinit var hudProgress: SeekBar
     private lateinit var hudTime: TextView
     private lateinit var pauseBadge: View
+    private lateinit var bufferingSpinner: View
     private lateinit var episodeButton: View
     private lateinit var sourceButton: View
     private lateinit var sourceButtonLabel: TextView
@@ -73,6 +74,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private var lastSourceLabel: String = ""
     private var lastTitleLabel: String = ""
     private var lastDrawerTrigger: View? = null
+    private var bufferingSpinnerArmed = false
 
     private val hideHud = Runnable {
         if (player?.isPlaying == true && !drawerOpen() && errorOverlay.visibility != View.VISIBLE) {
@@ -111,6 +113,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         hudProgress = findViewById(R.id.hudProgress)
         hudTime = findViewById(R.id.hudTime)
         pauseBadge = findViewById(R.id.pauseBadge)
+        bufferingSpinner = findViewById(R.id.bufferingSpinner)
         episodeButton = findViewById(R.id.episodeButton)
         sourceButton = findViewById(R.id.sourceButton)
         sourceButtonLabel = findViewById(R.id.sourceButtonLabel)
@@ -195,6 +198,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     override fun onPause() {
+        hideBufferingSpinner()
         saveCurrentProgress()
         super.onPause()
     }
@@ -469,6 +473,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updatePauseUi()
+                updateBufferingUi()
                 if (playbackState == Player.STATE_READY) {
                     prefer1080OrHighest(exo)
                     BaleCastApp.instance.coordinator.markPlaybackStarted()
@@ -494,6 +499,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         refreshQualityHud(BaleCastApp.instance.coordinator.status())
         showHud()
         updatePauseUi()
+        updateBufferingUi()
         main.removeCallbacks(progressTick)
         main.removeCallbacks(saveTick)
         main.post(progressTick)
@@ -706,10 +712,13 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
     private fun showLoading() {
         loadingOverlay.visibility = View.VISIBLE
+        hideBufferingSpinner()
+        updatePauseUi()
     }
 
     private fun hideLoading() {
         loadingOverlay.visibility = View.GONE
+        updateBufferingUi()
     }
 
     private fun showError() {
@@ -724,6 +733,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         errorOverlay.visibility = View.VISIBLE
         hud.visibility = View.GONE
         pauseBadge.visibility = View.GONE
+        hideBufferingSpinner()
         errorRetry.requestFocus()
     }
 
@@ -755,6 +765,49 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             hud.visibility = View.VISIBLE
             main.removeCallbacks(hideHud)
         }
+        updateBufferingUi()
+    }
+
+    private val showBufferingSpinner = Runnable {
+        val exo = player
+        val show = exo != null && PlayerPausePolicy.shouldShowBufferingSpinner(
+            buffering = exo.playbackState == Player.STATE_BUFFERING,
+            loading = loadingOverlay.visibility == View.VISIBLE,
+            error = errorOverlay.visibility == View.VISIBLE,
+            delayElapsed = true
+        )
+        bufferingSpinner.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) bufferingSpinnerArmed = false
+        if (show) pauseBadge.visibility = View.GONE
+    }
+
+    private fun updateBufferingUi() {
+        val exo = player
+        val arm = exo != null && PlayerPausePolicy.shouldArmBufferingSpinner(
+            buffering = exo.playbackState == Player.STATE_BUFFERING,
+            loading = loadingOverlay.visibility == View.VISIBLE,
+            error = errorOverlay.visibility == View.VISIBLE
+        )
+        if (!arm) {
+            hideBufferingSpinner()
+            return
+        }
+        if (bufferingSpinner.visibility == View.VISIBLE) {
+            pauseBadge.visibility = View.GONE
+            return
+        }
+        if (!bufferingSpinnerArmed) {
+            bufferingSpinnerArmed = true
+            main.postDelayed(showBufferingSpinner, PlayerPausePolicy.BUFFERING_SPINNER_DELAY_MS)
+        }
+    }
+
+    private fun hideBufferingSpinner() {
+        main.removeCallbacks(showBufferingSpinner)
+        bufferingSpinnerArmed = false
+        if (::bufferingSpinner.isInitialized) {
+            bufferingSpinner.visibility = View.GONE
+        }
     }
 
     private fun finishCleanly() {
@@ -767,6 +820,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun releasePlayer() {
         main.removeCallbacks(progressTick)
         main.removeCallbacks(saveTick)
+        hideBufferingSpinner()
         playerView.player = null
         player?.release()
         player = null

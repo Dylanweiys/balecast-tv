@@ -33,6 +33,16 @@
             android:src="@drawable/ic_play_center" />
     </FrameLayout>
 
+    <ProgressBar
+        android:id="@+id/bufferingSpinner"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:clickable="false"
+        android:focusable="false"
+        android:indeterminateTint="@color/accent"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/hud"
         android:layout_width="match_parent"

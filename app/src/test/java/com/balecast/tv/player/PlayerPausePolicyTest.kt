@@ -1,5 +1,6 @@
 package com.balecast.tv.player
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,5 +38,51 @@ class PlayerPausePolicyTest {
         )
         assertTrue(PlayerPausePolicy.playWhenReadyAfterSeek(true))
         assertFalse(PlayerPausePolicy.playWhenReadyAfterSeek(false))
+    }
+
+    @Test
+    fun bufferingSpinnerWaitsForDelayAndStaysExclusiveWithPauseBadge() {
+        assertEquals(250L, PlayerPausePolicy.BUFFERING_SPINNER_DELAY_MS)
+        assertTrue(PlayerPausePolicy.shouldArmBufferingSpinner(buffering = true, loading = false, error = false))
+        assertFalse(
+            PlayerPausePolicy.shouldShowBufferingSpinner(
+                buffering = true,
+                loading = false,
+                error = false,
+                delayElapsed = false
+            )
+        )
+        assertTrue(
+            PlayerPausePolicy.shouldShowBufferingSpinner(
+                buffering = true,
+                loading = false,
+                error = false,
+                delayElapsed = true
+            )
+        )
+        assertFalse(
+            PlayerPausePolicy.shouldShowBufferingSpinner(
+                buffering = true,
+                loading = true,
+                error = false,
+                delayElapsed = true
+            )
+        )
+        assertFalse(
+            PlayerPausePolicy.shouldShowPauseBadge(
+                playWhenReady = false,
+                buffering = true,
+                loading = false,
+                error = false
+            )
+        )
+        assertFalse(
+            PlayerPausePolicy.shouldShowBufferingSpinner(
+                buffering = false,
+                loading = false,
+                error = false,
+                delayElapsed = true
+            )
+        )
     }
 }
