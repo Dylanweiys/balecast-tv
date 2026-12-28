@@ -72,6 +72,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private var lastHudProgress = -1
     private var lastSourceLabel: String = ""
     private var lastTitleLabel: String = ""
+    private var lastDrawerTrigger: View? = null
 
     private val hideHud = Runnable {
         if (player?.isPlaying == true && !drawerOpen() && errorOverlay.visibility != View.VISIBLE) {
@@ -151,8 +152,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         sourceList.adapter = sourceAdapter
         sourceList.itemAnimator = null
 
-        episodeButton.setOnClickListener { showEpisodeDrawer() }
-        sourceButton.setOnClickListener { showSourceDrawer() }
+        episodeButton.setOnClickListener {
+            lastDrawerTrigger = episodeButton
+            showEpisodeDrawer()
+        }
+        sourceButton.setOnClickListener {
+            lastDrawerTrigger = sourceButton
+            showSourceDrawer()
+        }
         errorRetry.setOnClickListener { retryPlayback() }
         errorSwitch.setOnClickListener {
             hideError()
@@ -293,7 +300,6 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         if (event.action == KeyEvent.ACTION_DOWN && drawerOpen()) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 hideDrawers()
-                showHud()
                 return true
             }
             return super.dispatchKeyEvent(event)
@@ -422,6 +428,11 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, PlaybackErrors.describe(error))
+                if (BaleCastApp.instance.coordinator.onCachedStreamFailed()) {
+                    switchingEpisode = true
+                    showLoading()
+                    return
+                }
                 val fallback = BaleCastApp.instance.coordinator.tryFallbackSource()
                 if (fallback != null) {
                     switchingEpisode = true
@@ -455,6 +466,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     prefer1080OrHighest(exo)
+                    BaleCastApp.instance.coordinator.markPlaybackStarted()
                     maybeShowResumeToast()
                     hideLoading()
                 }
@@ -608,6 +620,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun showEpisodeDrawer() {
         val snapshot = BaleCastApp.instance.coordinator.status()
         if (snapshot.episodes.size <= 1) return
+        lastDrawerTrigger = episodeButton
         hideError()
         episodeAdapter.submit(snapshot.episodes)
         episodeDrawer.visibility = View.VISIBLE
@@ -634,6 +647,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 )
             )
         }
+        lastDrawerTrigger = sourceButton
         hideError()
         sourceAdapter.submit(sources)
         sourceDrawer.visibility = View.VISIBLE
@@ -650,7 +664,13 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun hideDrawers() {
         episodeDrawer.visibility = View.GONE
         sourceDrawer.visibility = View.GONE
-        playerView.requestFocus()
+        showHud()
+        val trigger = lastDrawerTrigger
+        if (trigger != null && trigger.visibility == View.VISIBLE) {
+            trigger.post { trigger.requestFocus() }
+        } else {
+            hudProgress.post { hudProgress.requestFocus() }
+        }
     }
 
     private fun drawerOpen(): Boolean {

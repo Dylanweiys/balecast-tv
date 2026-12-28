@@ -1,0 +1,116 @@
+package com.balecast.tv.data
+
+import com.balecast.tv.server.EpisodeItem
+import com.balecast.tv.server.SourceItem
+import com.balecast.tv.sniff.CapturedHeaders
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StreamCacheTest {
+    @Test
+    fun cacheHitReturnsInstantPlayPayload() {
+        val store = MemoryStreamCacheStore()
+        val pageUrl = "https://site.example/play/1.html"
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://cdn.example/a.m3u8",
+                headers = CapturedHeaders(referer = pageUrl, userAgent = "ua"),
+                sourceName = "线路1",
+                resolution = "1080p",
+                episodes = listOf(EpisodeItem("第 1 集", pageUrl, true)),
+                sources = listOf(SourceItem("线路1", pageUrl, "1080p", true, true, "https://cdn.example/a.m3u8")),
+                cachedAt = 10L
+            )
+        )
+        val hit = CachedResume.lookup(store, "https://site.example/play/1.html/", allowCache = true)
+        assertNotNull(hit)
+        assertEquals("https://cdn.example/a.m3u8", hit!!.streamUrl)
+        assertEquals("1080p", hit.resolution)
+        assertEquals(1, hit.episodes.size)
+        assertEquals(1, hit.sources.size)
+        assertNull(CachedResume.lookup(store, pageUrl, allowCache = false))
+    }
+
+    @Test
+    fun cacheFailureClearsStaleEntryAndFallsBack() {
+        val store = MemoryStreamCacheStore()
+        val pageUrl = "https://site.example/play/2.html"
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://cdn.example/expired.m3u8",
+                headers = CapturedHeaders(),
+                cachedAt = 11L
+            )
+        )
+        assertNotNull(CachedResume.lookup(store, pageUrl, allowCache = true))
+        store.clear(pageUrl)
+        assertNull(CachedResume.lookup(store, pageUrl, allowCache = true))
+        assertTrue(store.get(pageUrl) == null)
+    }
+
+    @Test
+    fun sessionCacheHitIsSingleShotAndFailureFallsBack() {
+        val store = MemoryStreamCacheStore()
+        val pageUrl = "https://site.example/play/5.html"
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://cdn.example/c.m3u8",
+                headers = CapturedHeaders(),
+                cachedAt = 12L
+            )
+        )
+        val session = CachedPlaybackSession(store)
+        val hit = session.begin(pageUrl, allowCache = true)
+        assertNotNull(hit)
+        assertTrue(session.fromCache)
+        assertTrue(session.consumeFailureFallback())
+        assertNull(store.get(pageUrl))
+        assertTrue(!session.fromCache)
+
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://cdn.example/c.m3u8",
+                headers = CapturedHeaders(),
+                cachedAt = 13L
+            )
+        )
+        session.begin(pageUrl, allowCache = true)
+        session.markStarted()
+        assertTrue(!session.consumeFailureFallback())
+        assertNotNull(store.get(pageUrl))
+    }
+
+    @Test
+    fun codecRoundTripPreservesEpisodesAndSources() {
+        val record = StreamCacheRecord(
+            pageUrl = "https://site.example/play/3.html",
+            streamUrl = "https://cdn.example/b.mp4",
+            headers = CapturedHeaders(referer = "https://site.example/", cookie = "a=1"),
+            sourceName = "线路2",
+            resolution = "720p",
+            episodes = listOf(
+                EpisodeItem("第 1 集", "https://site.example/play/3.html", false),
+                EpisodeItem("第 2 集", "https://site.example/play/4.html", true)
+            ),
+            sources = listOf(
+                SourceItem("线路1", "https://site.example/play/3.html", "1080p", true, false),
+                SourceItem("线路2", "https://site.example/play/3-2.html", "720p", true, true)
+            ),
+            cachedAt = 99L
+        )
+        val decoded = StreamCacheCodec.decode(StreamCacheCodec.encode(listOf(record))).single()
+        assertEquals(record.streamUrl, decoded.streamUrl)
+        assertEquals(record.headers.cookie, decoded.headers.cookie)
+        assertEquals(2, decoded.episodes.size)
+        assertEquals("第 2 集", decoded.episodes[1].title)
+        assertEquals("线路2", decoded.sources[1].name)
+        assertEquals(99L, decoded.cachedAt)
+    }
+}
