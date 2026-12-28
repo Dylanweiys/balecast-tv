@@ -272,12 +272,16 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 }
             }
             "seek_back" -> {
+                val keepPlaying = exo.playWhenReady
                 exo.seekTo((exo.currentPosition - 15_000L).coerceAtLeast(0L))
+                exo.playWhenReady = PlayerPausePolicy.playWhenReadyAfterSeek(keepPlaying)
                 saveCurrentProgress()
             }
             "seek_forward" -> {
+                val keepPlaying = exo.playWhenReady
                 val duration = exo.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
                 exo.seekTo((exo.currentPosition + 15_000L).coerceAtMost(duration))
+                exo.playWhenReady = PlayerPausePolicy.playWhenReadyAfterSeek(keepPlaying)
                 saveCurrentProgress()
             }
         }
@@ -464,6 +468,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                updatePauseUi()
                 if (playbackState == Player.STATE_READY) {
                     prefer1080OrHighest(exo)
                     BaleCastApp.instance.coordinator.markPlaybackStarted()
@@ -738,8 +743,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     private fun updatePauseUi() {
-        val paused = player?.isPlaying != true && player != null && errorOverlay.visibility != View.VISIBLE
-        pauseBadge.visibility = if (paused && loadingOverlay.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        val exo = player
+        val paused = exo != null && PlayerPausePolicy.shouldShowPauseBadge(
+            playWhenReady = exo.playWhenReady,
+            buffering = exo.playbackState == Player.STATE_BUFFERING,
+            loading = loadingOverlay.visibility == View.VISIBLE,
+            error = errorOverlay.visibility == View.VISIBLE
+        )
+        pauseBadge.visibility = if (paused) View.VISIBLE else View.GONE
         if (paused) {
             hud.visibility = View.VISIBLE
             main.removeCallbacks(hideHud)

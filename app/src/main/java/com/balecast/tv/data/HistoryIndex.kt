@@ -112,8 +112,9 @@ object HistoryIndex {
 
     fun updateProgress(items: List<HistoryItem>, url: String, positionMs: Long, durationMs: Long): List<HistoryItem> {
         val key = SeriesKeys.infer(url)
+        val related = setOf(SeriesKeys.normalizeUrl(url))
         return items.map { item ->
-            if (matches(item, url, item.seriesKey.ifBlank { key }, setOf(SeriesKeys.normalizeUrl(url)))) {
+            if (matches(item, url, key, related)) {
                 item.copy(
                     url = url.ifBlank { item.url },
                     positionMs = positionMs,
