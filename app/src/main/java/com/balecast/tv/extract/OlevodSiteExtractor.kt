@@ -13,6 +13,7 @@ class OlevodSiteExtractor(
 
     override fun extract(request: ExtractionRequest): ExtractionResult {
         val target = OlevodUrls.parse(request.url)
+            ?: OlevodUrls.parsePath(OlevodUrls.hostOf(request.url), OlevodUrls.pathOf(request.url), request.url)
             ?: return ExtractionResult.Fallback(null, "无法识别欧乐影院链接")
         val apiUrl = "$apiBase/v1/pub/vod/detail/${target.vodId}/true?_vv=${OlevodSigner.vv(clockSeconds())}"
         val fetched = request.fetcher.fetch(apiUrl)

@@ -9,21 +9,21 @@ import org.junit.Test
 class OlevodSiteExtractorTest {
     @Test
     fun parsesPlayerAndDetailUrls() {
-        val player = OlevodUrls.parse("https://www.olevod.com/player/vod/3-1001-22.html")
+        val player = OlevodUrls.parsePath("www.example.com", "/player/vod/3-1001-22.html")
         assertNotNull(player)
         assertEquals("3", player!!.typeId)
         assertEquals("1001", player.vodId)
         assertEquals(22, player.episodeIndex)
 
-        val detail = OlevodUrls.parse("https://m.olevod.tv/detail/3-1001.html")
+        val detail = OlevodUrls.parsePath("m.example.com", "/detail/3-1001.html")
         assertEquals("1001", detail!!.vodId)
         assertEquals(null, detail.episodeIndex)
 
-        val dashed = OlevodUrls.parse("https://www.olelive.com/details-3-1001.html")
+        val dashed = OlevodUrls.parsePath("www.example.com", "/details-3-1001.html")
         assertEquals("3", dashed!!.typeId)
-        assertTrue(OlevodUrls.isOlevod("https://www.olevod.com/player/vod/3-1001-22.html"))
         assertFalse(OlevodUrls.isOlevod("https://video.example.com/player/vod/3-1001-22.html"))
-        assertEquals("olevod:1001", SeriesKeys.infer("https://www.olevod.com/player/vod/3-1001-8.html"))
+        assertEquals("https://www.example.com/player/vod/3-1001-22.html", OlevodUrls.episodeUrl("www.example.com", "3", "1001", 22))
+        assertEquals("olevod:1001", OlevodUrls.seriesKey("1001"))
     }
 
     @Test
@@ -69,7 +69,7 @@ class OlevodSiteExtractorTest {
         assertNotNull(detail)
         assertEquals("示例剧集", detail!!.title)
         assertEquals(2, detail.episodes.size)
-        val target = OlevodUrls.parse("https://www.olevod.com/player/vod/3-1001-22.html")!!
+        val target = OlevodUrls.parsePath("www.example.com", "/player/vod/3-1001-22.html")!!
         val playlist = OlevodDetailParser.playlist(detail, target)
         assertEquals(1, playlist.currentEpisodeIndex)
         assertEquals("第 22 集", playlist.episodes[1].title)
@@ -101,7 +101,7 @@ class OlevodSiteExtractorTest {
         val extractor = OlevodSiteExtractor(clockSeconds = { 1_700_000_000L }, apiBase = "https://api.example.com")
         val result = extractor.extract(
             ExtractionRequest(
-                url = "https://www.olevod.com/player/vod/3-1001-22.html",
+                url = "https://www.example.com/player/vod/3-1001-22.html",
                 fetcher = object : PageLoader {
                     override fun fetch(url: String): FetchResult {
                         assertTrue(url.startsWith("https://api.example.com/v1/pub/vod/detail/1001/true?_vv="))

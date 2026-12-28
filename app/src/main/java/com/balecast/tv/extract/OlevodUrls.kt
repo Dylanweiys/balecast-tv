@@ -37,8 +37,11 @@ object OlevodUrls {
 
     fun parse(url: String): OlevodTarget? {
         if (!isOlevod(url)) return null
-        val host = hostOf(url).ifBlank { "www.olevod.com" }
-        val path = pathOf(url)
+        return parsePath(hostOf(url).ifBlank { "www.olevod.com" }, pathOf(url), url)
+    }
+
+    fun parsePath(host: String, path: String, pageUrl: String = ""): OlevodTarget? {
+        val url = pageUrl
         player.matchEntire(path)?.let { match ->
             return OlevodTarget(host, match.groupValues[1], match.groupValues[2], match.groupValues[3].toIntOrNull(), url)
         }
