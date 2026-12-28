@@ -1,5 +1,6 @@
 package com.balecast.tv.player
 
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.TextView
@@ -13,6 +14,7 @@ class SourceAdapter(
     private val items = mutableListOf<SourceItem>()
 
     fun submit(next: List<SourceItem>) {
+        if (items == next) return
         items.clear()
         items.addAll(next)
         notifyDataSetChanged()
@@ -27,20 +29,16 @@ class SourceAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
-        val badge = when {
-            !item.playable -> "不可用"
-            item.width > 0 || item.height > 0 -> com.balecast.tv.extract.QualityInfo.labelOf(item.width, item.height)
-                .ifBlank { item.quality.ifBlank { "可播放" } }
-            item.quality.isNotBlank() -> item.quality
-            else -> "可播放"
-        }
-        holder.label.text = "${item.name.ifBlank { "线路" }} · $badge"
+        holder.label.text = SourceLabels.pill(holder.label.context, item, position)
         holder.label.isSelected = item.current
+        holder.label.setTextColor(
+            holder.label.context.getColor(if (item.current) R.color.accent else R.color.text_primary)
+        )
         holder.label.alpha = if (item.playable || item.current) 1f else 0.55f
         holder.label.setOnClickListener { if (item.playable || item.current) onSelect(item) }
         holder.label.setOnKeyListener { _, keyCode, event ->
-            if (event.action == android.view.KeyEvent.ACTION_DOWN &&
-                (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER)
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
             ) {
                 if (item.playable || item.current) onSelect(item)
                 true

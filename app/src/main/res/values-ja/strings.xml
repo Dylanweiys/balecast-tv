@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BaleCast TV</string>
+    <string name="home_title">BaleCast TV</string>
+    <string name="home_instruction_line1">スマホを同じ Wi-Fi に接続し、コードを読み取るか下のアドレスを開いてください</string>
+    <string name="home_instruction_line2">動画リンクを貼り付けると再生できます</string>
+    <string name="home_loading">読み込み中…</string>
+    <string name="home_no_wifi_title">テレビが Wi-Fi に接続されていません</string>
+    <string name="home_no_wifi_subtitle">先にテレビの設定でネットワークに接続してください</string>
+    <string name="home_qr_content_description">スマホ用リモコンページの QR コード</string>
+    <string name="history_title">最近の再生</string>
+    <string name="history_empty_title">再生履歴はありません</string>
+    <string name="history_empty_subtitle">スマホから動画を送ると、ここに自動保存されます</string>
+    <string name="history_delete">削除</string>
+    <string name="history_finished">視聴済み</string>
+    <string name="loading_video">動画を読み込んでいます…</string>
+    <string name="player_episodes">エピソード</string>
+    <string name="player_sources">ソース</string>
+    <string name="player_source_fallback">ソース</string>
+    <string name="player_source_numbered">ソース %1$d</string>
+    <string name="player_now_playing">再生中</string>
+    <string name="player_error_title">この動画を再生できません</string>
+    <string name="player_error_retry_switch">再試行するか、別のソースに切り替えてください</string>
+    <string name="player_error_retry_only">再試行してください</string>
+    <string name="player_retry">再試行</string>
+    <string name="player_switch_source">ソース切替</string>
+    <string name="player_switched_source">%1$s に切り替えました</string>
+    <string name="player_resume">%1$s から再開しました</string>
+    <string name="player_next_episode">次のエピソードを再生します…</string>
+    <string name="server_notification_title">BaleCast TV</string>
+    <string name="server_notification_text">スマホからの動画受信準備ができています</string>
+    <string name="server_notification_channel">BaleCast LAN</string>
+    <string name="source_unavailable">利用不可</string>
+    <string name="source_playable">再生可能</string>
+</resources>

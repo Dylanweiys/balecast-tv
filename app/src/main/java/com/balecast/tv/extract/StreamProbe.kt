@@ -30,8 +30,9 @@ class StreamProbe(
         val playlist = fetchBytes(streamUrl, referer, PLAYLIST_BYTES) ?: return ProbeResult(false, detail = "探测失败")
         val evaluated = evaluate(playlist.code, playlist.contentType, playlist.bodyText, streamUrl)
         if (!evaluated.playable) return evaluated
-        val measured = measureRealQuality(streamUrl, referer, playlist, evaluated.quality)
-        return evaluated.copy(quality = measured)
+        // Startup uses playlist/header quality so playback can begin immediately.
+        // Real dimensions are confirmed later from ExoPlayer's first decoded frame.
+        return evaluated
     }
 
     private fun measureRealQuality(

@@ -8,9 +8,10 @@ class HttpRouter(
     fun route(request: HttpRequest): HttpResponse {
         val method = request.method.uppercase()
         val path = request.path
+        val language = WebI18n.resolve(request)
         return when {
             method == "GET" && (path == "/" || path == "/index.html") ->
-                HttpResponse.html(200, PhonePage.HTML)
+                HttpResponse.html(200, PhonePage.html(language))
 
             method == "GET" && path == "/api/status" ->
                 HttpResponse.json(200, statusJson(gateway.status()))
@@ -25,16 +26,16 @@ class HttpRouter(
 
             (method == "POST" && path == "/api/history/delete") ||
                 (method == "DELETE" && path == "/api/history") ->
-                handleHistoryDelete(request)
+                handleHistoryDelete(request, language)
 
             method == "POST" && path == "/api/play" ->
-                handlePlay(request, htmlResponse = false)
+                handlePlay(request, htmlResponse = false, language)
 
             method == "GET" && path == "/play" ->
-                handlePlay(request, htmlResponse = true)
+                handlePlay(request, htmlResponse = true, language)
 
             method == "POST" && path == "/api/control" ->
-                handleControl(request)
+                handleControl(request, language)
 
             method == "GET" && path == "/api/health" ->
                 HttpResponse.json(200, """{"ok":true,"app":"BaleCast TV"}""")
@@ -47,7 +48,7 @@ class HttpRouter(
         }
     }
 
-    private fun handlePlay(request: HttpRequest, htmlResponse: Boolean): HttpResponse {
+    private fun handlePlay(request: HttpRequest, htmlResponse: Boolean, language: SupportedLanguage): HttpResponse {
         val fields = if (request.method.equals("GET", ignoreCase = true)) {
             request.query
         } else {
@@ -59,29 +60,43 @@ class HttpRouter(
         val forceSource = fields["forceSource"].equals("true", true) || fields["forceSource"] == "1"
         if (url.isEmpty()) {
             return if (htmlResponse) {
-                HttpResponse.html(400, PhonePage.playAcceptedPage("缺少链接", "请提供 url 参数"))
+                HttpResponse.html(
+                    400,
+                    PhonePage.playAcceptedPage(
+                        language,
+                        WebI18n.t(language, "errorPasteFirst"),
+                        "",
+                        WebI18n.t(language, "missingLink")
+                    )
+                )
             } else {
-                HttpResponse.json(400, """{"ok":false,"error":"缺少 url"}""")
+                HttpResponse.json(400, errorJson(language, "errorMissingUrl"))
             }
         }
         if (!StreamClassifier.isHttpUrl(url)) {
             return if (htmlResponse) {
-                HttpResponse.html(400, PhonePage.playAcceptedPage("链接无效", url))
+                HttpResponse.html(
+                    400,
+                    PhonePage.playAcceptedPage(language, url, url, WebI18n.t(language, "invalidLink"))
+                )
             } else {
-                HttpResponse.json(400, """{"ok":false,"error":"仅支持 http/https 链接"}""")
+                HttpResponse.json(400, errorJson(language, "errorHttpOnly"))
             }
         }
         val accepted = gateway.play(url, title, forceSource)
         return if (!accepted) {
-            HttpResponse.json(409, """{"ok":false,"error":"电视正忙，请稍后重试"}""")
+            HttpResponse.json(409, errorJson(language, "errorBusy"))
         } else if (htmlResponse) {
-            HttpResponse.html(200, PhonePage.playAcceptedPage(title ?: "正在解析并播放", url))
+            HttpResponse.html(
+                200,
+                PhonePage.playAcceptedPage(language, title ?: WebI18n.t(language, "resolving"), url)
+            )
         } else {
             HttpResponse.json(200, """{"ok":true,"status":"accepted"}""")
         }
     }
 
-    private fun handleHistoryDelete(request: HttpRequest): HttpResponse {
+    private fun handleHistoryDelete(request: HttpRequest, language: SupportedLanguage): HttpResponse {
         val fields = if (request.method.equals("DELETE", ignoreCase = true)) {
             request.query
         } else {
@@ -90,26 +105,30 @@ class HttpRouter(
         }
         val url = fields["url"]?.trim().orEmpty()
         if (url.isEmpty()) {
-            return HttpResponse.json(400, """{"ok":false,"error":"缺少 url"}""")
+            return HttpResponse.json(400, errorJson(language, "errorMissingUrl"))
         }
         gateway.deleteHistory(url)
         val history = historyJson(gateway.history())
         return HttpResponse.json(200, """{"ok":true,${history.removePrefix("{")}""")
     }
 
-    private fun handleControl(request: HttpRequest): HttpResponse {
+    private fun handleControl(request: HttpRequest, language: SupportedLanguage): HttpResponse {
         val fields = HttpParser.parseFormOrJson(request.body, request.headers["content-type"])
         val action = (fields["action"] ?: request.query["action"]).orEmpty().trim().lowercase()
         val normalized = normalizeAction(action)
         if (normalized == null) {
-            return HttpResponse.json(400, """{"ok":false,"error":"未知控制指令"}""")
+            return HttpResponse.json(400, errorJson(language, "errorUnknownControl"))
         }
         val ok = gateway.control(normalized)
         return if (ok) {
             HttpResponse.json(200, """{"ok":true,"action":"$normalized"}""")
         } else {
-            HttpResponse.json(409, """{"ok":false,"error":"当前没有可控制的播放"}""")
+            HttpResponse.json(409, errorJson(language, "errorNoPlayback"))
         }
+    }
+
+    private fun errorJson(language: SupportedLanguage, key: String): String {
+        return """{"ok":false,"error":"${HttpParser.jsonEscape(WebI18n.t(language, key))}"}"""
     }
 
     companion object {
@@ -128,7 +147,7 @@ class HttpRouter(
         fun corsHeaders(): Map<String, String> = mapOf(
             "Access-Control-Allow-Origin" to "*",
             "Access-Control-Allow-Methods" to "GET,POST,DELETE,OPTIONS",
-            "Access-Control-Allow-Headers" to "Content-Type"
+            "Access-Control-Allow-Headers" to "Content-Type, Accept-Language, X-BaleCast-Lang"
         )
     }
 }

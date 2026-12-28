@@ -243,7 +243,7 @@ class WebViewSniffer(
             }
         }
         main.removeCallbacks(domProbe)
-        main.postDelayed(domProbe, 1200L)
+        main.postDelayed(domProbe, 600L)
     }
 
     private fun inspect(url: String, mimeType: String?, requestHeaders: Map<String, String>?) {
@@ -302,9 +302,11 @@ class WebViewSniffer(
         val view = webView ?: return
         try {
             view.stopLoading()
+            view.onPause()
+            view.pauseTimers()
             view.loadUrl("about:blank")
             view.webViewClient = WebViewClient()
-            view.webChromeClient = WebChromeClient()
+            view.webChromeClient = null
             host.removeView(view)
             if (destroy) {
                 view.removeAllViews()

@@ -4,10 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -15,17 +15,18 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.balecast.tv.extract.PageResolver
 import com.balecast.tv.extract.ResolveResult
-import com.balecast.tv.net.ResolveSession
 import com.balecast.tv.net.NetworkUtils
+import com.balecast.tv.net.ResolveSession
 import com.balecast.tv.player.PlayerActivity
 import com.balecast.tv.qr.QrBitmaps
+import com.balecast.tv.server.HistoryItem
 import com.balecast.tv.server.LanServerService
 import com.balecast.tv.server.PlaybackStatus
 import com.balecast.tv.server.StatusSnapshot
 import com.balecast.tv.sniff.CapturedHeaders
-import com.balecast.tv.sniff.WebViewSniffer
 import com.balecast.tv.sniff.StreamCandidate
 import com.balecast.tv.sniff.StreamClassifier
+import com.balecast.tv.sniff.WebViewSniffer
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
@@ -33,11 +34,16 @@ import java.util.concurrent.atomic.AtomicInteger
 class MainActivity : AppCompatActivity(), CoordinatorListener {
     private lateinit var qrImage: ImageView
     private lateinit var serverUrl: TextView
-    private lateinit var statusLine: TextView
-    private lateinit var historyEmpty: TextView
+    private lateinit var connectGroup: View
+    private lateinit var loadingGroup: View
+    private lateinit var offlineGroup: View
+    private lateinit var historyEmpty: View
     private lateinit var historyList: RecyclerView
-    private lateinit var sniffOverlay: View
-    private lateinit var sniffMessage: TextView
+    private lateinit var loadingOverlay: View
+    private lateinit var errorOverlay: View
+    private lateinit var errorRetry: View
+    private lateinit var errorSwitch: View
+    private lateinit var errorSubtitle: TextView
     private lateinit var hiddenHost: ViewGroup
     private lateinit var adapter: HistoryAdapter
     private var sniffer: WebViewSniffer? = null
@@ -48,6 +54,9 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     private val pageResolver by lazy { PageResolver() }
     private var resolveJob: Future<*>? = null
     private var lastQrUrl: String = ""
+    private var lastHistory: List<HistoryItem> = emptyList()
+    private var addressWaitStartedAt = 0L
+    private var lastLeftState: LeftState? = null
 
     private val refreshUi = object : Runnable {
         override fun run() {
@@ -62,21 +71,26 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
 
         qrImage = findViewById(R.id.qrImage)
         serverUrl = findViewById(R.id.serverUrl)
-        statusLine = findViewById(R.id.statusLine)
+        connectGroup = findViewById(R.id.connectGroup)
+        loadingGroup = findViewById(R.id.loadingGroup)
+        offlineGroup = findViewById(R.id.offlineGroup)
         historyEmpty = findViewById(R.id.historyEmpty)
         historyList = findViewById(R.id.historyList)
-        sniffOverlay = findViewById(R.id.sniffOverlay)
-        sniffMessage = findViewById(R.id.sniffMessage)
+        loadingOverlay = findViewById(R.id.loadingOverlay)
+        errorOverlay = findViewById(R.id.errorOverlay)
+        errorRetry = findViewById(R.id.errorRetry)
+        errorSwitch = findViewById(R.id.errorSwitch)
+        errorSubtitle = findViewById(R.id.errorSubtitle)
         hiddenHost = findViewById(R.id.hiddenWebViewHost)
 
         adapter = HistoryAdapter(
+            finishedLabel = getString(R.string.history_finished),
             onPlay = { item ->
-                val replayTitle = if (item.customTitle) item.title else null
-                BaleCastApp.instance.coordinator.play(item.url, replayTitle)
+                openHistoryItem(item)
             },
             onDelete = { item, index ->
                 BaleCastApp.instance.coordinator.deleteHistory(item.url)
-                reloadHistory()
+                reloadHistory(force = true)
                 restoreHistoryFocus(index)
             },
             onMoveFocus = { fromPosition, toDelete, direction ->
@@ -86,16 +100,16 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         historyList.layoutManager = LinearLayoutManager(this)
         historyList.adapter = adapter
         historyList.itemAnimator = null
+        historyList.setHasFixedSize(true)
 
-        val clearHistory = findViewById<Button>(R.id.clearHistory)
-        clearHistory.setOnClickListener {
-            BaleCastApp.instance.coordinator.clearHistory()
-            reloadHistory()
-            clearHistory.requestFocus()
-        }
-        clearHistory.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                focusHistoryTarget(0, delete = false)
+        errorRetry.setOnClickListener { retryLastPlay() }
+        errorSwitch.visibility = View.GONE
+        errorRetry.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+            ) {
+                retryLastPlay()
+                true
             } else {
                 false
             }
@@ -103,7 +117,8 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
 
         LanServerService.start(this)
         BaleCastApp.instance.coordinator.addListener(this)
-        reloadHistory()
+        addressWaitStartedAt = System.currentTimeMillis()
+        reloadHistory(force = true)
         bindServerAddress()
         renderStatus(BaleCastApp.instance.coordinator.status())
     }
@@ -123,28 +138,29 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     override fun onDestroy() {
         BaleCastApp.instance.coordinator.removeListener(this)
         sniffer?.cancel()
+        sniffer = null
         resolveGeneration.incrementAndGet()
         ResolveSession.cancelAll()
         resolveJob?.cancel(true)
         resolverExecutor.shutdownNow()
+        hiddenHost.removeAllViews()
         super.onDestroy()
     }
 
     override fun onSniffRequested(request: PlayRequest) {
         currentRequest = request
-        sniffOverlay.visibility = View.VISIBLE
-        sniffOverlay.requestFocus()
-        sniffMessage.text = "正在读取页面配置… 按返回键取消"
+        hideError()
+        if (!PlayerActivity.isRunning) showLoading()
         sniffer?.cancel()
         ResolveSession.cancelAll()
         resolveJob?.cancel(true)
         val generation = resolveGeneration.incrementAndGet()
-        BaleCastApp.instance.coordinator.updateResolvingMessage("正在读取页面配置并探测线路")
+        BaleCastApp.instance.coordinator.updateResolvingMessage("resolving")
         resolveJob = resolverExecutor.submit {
             val result = try {
                 pageResolver.resolve(request.pageUrl, request.forceSource)
             } catch (e: Exception) {
-                ResolveResult.NeedWebView(null, "${e.javaClass.simpleName}: ${e.message ?: "解析失败"}")
+                ResolveResult.NeedWebView(null, "${e.javaClass.simpleName}: ${e.message ?: "resolve failed"}")
             }
             main.post {
                 if (generation != resolveGeneration.get()) return@post
@@ -163,10 +179,12 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
                             result.seriesTitle.ifBlank { result.title },
                             result.episodeLabel
                         )
-                        val updated = BaleCastApp.instance.coordinator.applyPageTitle(request, result.seriesTitle.ifBlank { result.title })
-                            .copy(pageUrl = result.pageUrl)
+                        val updated = BaleCastApp.instance.coordinator.applyPageTitle(
+                            request,
+                            result.seriesTitle.ifBlank { result.title }
+                        ).copy(pageUrl = result.pageUrl)
                         currentRequest = updated
-                        sniffOverlay.visibility = View.GONE
+                        hideLoading()
                         val kind = StreamClassifier.classify(result.streamUrl, null)
                         val candidate = StreamCandidate(
                             url = result.streamUrl,
@@ -200,10 +218,8 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
                             result.seriesTitle.ifBlank { result.title }
                         )
                         currentRequest = updated
-                        sniffMessage.text = getString(R.string.sniffing_message)
-                        BaleCastApp.instance.coordinator.updateResolvingMessage(
-                            "网页嗅探中：${result.detail}"
-                        )
+                        Log.i(TAG, "webview fallback: ${result.detail}")
+                        BaleCastApp.instance.coordinator.updateResolvingMessage("sniffing")
                         startWebViewSniffer(updated, result.detail)
                     }
                 }
@@ -217,20 +233,25 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
             host = hiddenHost,
             onFound = { candidate, cookie ->
                 val req = currentRequest ?: return@WebViewSniffer
-                sniffOverlay.visibility = View.GONE
+                hideLoading()
+                sniffer = null
                 BaleCastApp.instance.coordinator.onStreamFound(req, candidate, cookie)
             },
             onFailed = { reason ->
-                sniffOverlay.visibility = View.GONE
+                hideLoading()
+                sniffer = null
                 val combined = if (stage1Detail.isBlank()) reason else "$reason；$stage1Detail"
+                Log.w(TAG, "sniff failed: $combined")
                 BaleCastApp.instance.coordinator.onSniffFailed(combined)
             }
         ).also { it.start(request.pageUrl) }
     }
 
     override fun onPlayResolved(stream: ResolvedStream) {
-        sniffOverlay.visibility = View.GONE
+        hideLoading()
+        hideError()
         sniffer?.cancel()
+        sniffer = null
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_STREAM, stream.streamUrl)
             putExtra(PlayerActivity.EXTRA_PAGE, stream.pageUrl)
@@ -250,25 +271,32 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         ResolveSession.cancelAll()
         resolveJob?.cancel(true)
         sniffer?.cancel()
-        sniffOverlay.visibility = View.GONE
+        sniffer = null
+        hideLoading()
     }
 
     override fun onStateChanged(snapshot: StatusSnapshot) {
         renderStatus(snapshot)
         reloadHistory()
         if (snapshot.status != PlaybackStatus.SNIFFING) {
-            sniffOverlay.visibility = View.GONE
+            hideLoading()
         }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (sniffOverlay.visibility == View.VISIBLE && keyCode == KeyEvent.KEYCODE_BACK) {
+        if (loadingOverlay.visibility == View.VISIBLE && keyCode == KeyEvent.KEYCODE_BACK) {
             resolveGeneration.incrementAndGet()
             ResolveSession.cancelAll()
             resolveJob?.cancel(true)
             sniffer?.cancel()
-            sniffOverlay.visibility = View.GONE
+            sniffer = null
+            hideLoading()
             BaleCastApp.instance.coordinator.onSniffCancelled()
+            return true
+        }
+        if (errorOverlay.visibility == View.VISIBLE && keyCode == KeyEvent.KEYCODE_BACK) {
+            hideError()
+            BaleCastApp.instance.coordinator.markIdle()
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -278,12 +306,20 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         val port = if (LanServerService.port > 0) LanServerService.port else 8080
         val ip = NetworkUtils.localIpv4(this)
         if (ip.isNullOrBlank()) {
-            serverUrl.text = getString(R.string.home_no_network)
+            val connected = NetworkUtils.isConnected(this)
+            val waited = System.currentTimeMillis() - addressWaitStartedAt
+            if (!connected || waited >= ADDRESS_WAIT_MS) {
+                showLeftState(LeftState.OFFLINE)
+            } else {
+                showLeftState(LeftState.LOADING)
+            }
             qrImage.setImageBitmap(null)
+            lastQrUrl = ""
             return
         }
+        showLeftState(LeftState.CONNECTED)
         val url = "http://$ip:$port"
-        serverUrl.text = url
+        if (serverUrl.text?.toString() != url) serverUrl.text = url
         if (url == lastQrUrl && qrImage.drawable != null) return
         lastQrUrl = url
         Thread({
@@ -303,27 +339,34 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         }
     }
 
-    private fun reloadHistory() {
+    private fun showLeftState(state: LeftState) {
+        if (lastLeftState == state) return
+        lastLeftState = state
+        connectGroup.visibility = if (state == LeftState.CONNECTED) View.VISIBLE else View.GONE
+        loadingGroup.visibility = if (state == LeftState.LOADING) View.VISIBLE else View.GONE
+        offlineGroup.visibility = if (state == LeftState.OFFLINE) View.VISIBLE else View.GONE
+    }
+
+    private fun reloadHistory(force: Boolean = false) {
         val items = BaleCastApp.instance.coordinator.history()
+        if (!force && items == lastHistory) return
+        lastHistory = items
         adapter.submit(items)
-        historyEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        historyList.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        val empty = items.isEmpty()
+        historyEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+        historyList.visibility = if (empty) View.GONE else View.VISIBLE
     }
 
     private fun moveHistoryFocus(fromPosition: Int, toDelete: Boolean, direction: Int): Boolean {
         val next = fromPosition + direction
-        if (next < 0) {
-            findViewById<Button>(R.id.clearHistory).requestFocus()
-            return true
-        }
-        if (next >= adapter.itemCount) return true
+        if (next < 0 || next >= adapter.itemCount) return true
         return focusHistoryTarget(next, toDelete)
     }
 
     private fun restoreHistoryFocus(deletedIndex: Int) {
         historyList.post {
             if (adapter.itemCount == 0) {
-                findViewById<Button>(R.id.clearHistory).requestFocus()
+                historyEmpty.requestFocus()
             } else {
                 focusHistoryTarget(deletedIndex.coerceAtMost(adapter.itemCount - 1), delete = true)
             }
@@ -350,13 +393,68 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     private fun renderStatus(snapshot: StatusSnapshot) {
-        val label = when (snapshot.status) {
-            PlaybackStatus.IDLE -> getString(R.string.status_idle)
-            PlaybackStatus.SNIFFING -> getString(R.string.status_sniffing)
-            PlaybackStatus.PLAYING -> getString(R.string.status_playing)
-            PlaybackStatus.ERROR -> getString(R.string.status_error)
+        when (snapshot.status) {
+            PlaybackStatus.SNIFFING -> {
+                hideError()
+                if (!PlayerActivity.isRunning) showLoading()
+            }
+            PlaybackStatus.ERROR -> {
+                hideLoading()
+                if (!PlayerActivity.isRunning) showError()
+            }
+            else -> hideError()
         }
-        val extra = snapshot.message.ifBlank { snapshot.title }
-        statusLine.text = if (extra.isBlank()) "状态：$label" else "状态：$label · $extra"
+    }
+
+    private fun showLoading() {
+        loadingOverlay.visibility = View.VISIBLE
+        loadingOverlay.requestFocus()
+    }
+
+    private fun hideLoading() {
+        loadingOverlay.visibility = View.GONE
+    }
+
+    private fun showError() {
+        errorSubtitle.setText(R.string.player_error_retry_only)
+        errorSwitch.visibility = View.GONE
+        errorOverlay.visibility = View.VISIBLE
+        errorRetry.requestFocus()
+    }
+
+    private fun hideError() {
+        errorOverlay.visibility = View.GONE
+    }
+
+    private fun retryLastPlay() {
+        val request = currentRequest
+        val url = request?.pageUrl ?: BaleCastApp.instance.coordinator.status().url
+        if (url.isBlank()) {
+            hideError()
+            return
+        }
+        hideError()
+        BaleCastApp.instance.coordinator.play(url, request?.title?.takeIf { request.customTitle })
+    }
+
+    private fun openHistoryItem(item: HistoryItem) {
+        val replayTitle = if (item.customTitle) item.title else null
+        PlayerActivity.isRunning = true
+        hideLoading()
+        val intent = Intent(this, PlayerActivity::class.java).apply {
+            putExtra(PlayerActivity.EXTRA_PAGE, item.url)
+            putExtra(PlayerActivity.EXTRA_TITLE, item.title)
+            putExtra(PlayerActivity.EXTRA_PENDING, true)
+            putExtra(PlayerActivity.EXTRA_CUSTOM_TITLE, replayTitle)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(intent)
+    }
+
+    private enum class LeftState { LOADING, CONNECTED, OFFLINE }
+
+    companion object {
+        private const val TAG = "BaleCast"
+        private const val ADDRESS_WAIT_MS = 8_000L
     }
 }

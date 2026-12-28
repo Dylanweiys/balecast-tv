@@ -121,6 +121,7 @@ class SiteExtractorRegistry(
                 listOf(
                     DirectStreamExtractor(),
                     BilibiliSiteExtractor(),
+                    OlevodSiteExtractor(),
                     GenericCmsSiteExtractor()
                 )
             )

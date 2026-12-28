@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BaleCast TV</string>
+    <string name="home_title">BaleCast TV</string>
+    <string name="home_instruction_line1">手机连同一 Wi-Fi，扫码或打开下方网址</string>
+    <string name="home_instruction_line2">粘贴视频链接即可播放</string>
+    <string name="home_loading">加载中…</string>
+    <string name="home_no_wifi_title">电视未连接 Wi-Fi</string>
+    <string name="home_no_wifi_subtitle">请先在电视设置中连接网络</string>
+    <string name="home_qr_content_description">手机遥控页二维码</string>
+    <string name="history_title">最近播放</string>
+    <string name="history_empty_title">暂无播放记录</string>
+    <string name="history_empty_subtitle">用手机推送视频后，会自动保存在这里</string>
+    <string name="history_delete">删除</string>
+    <string name="history_finished">已看完</string>
+    <string name="loading_video">正在加载视频…</string>
+    <string name="player_episodes">选集</string>
+    <string name="player_sources">线路</string>
+    <string name="player_source_fallback">线路</string>
+    <string name="player_source_numbered">线路 %1$d</string>
+    <string name="player_now_playing">正在播放</string>
+    <string name="player_error_title">无法播放此视频</string>
+    <string name="player_error_retry_switch">请重试，或切换其他线路</string>
+    <string name="player_error_retry_only">请重试</string>
+    <string name="player_retry">重试</string>
+    <string name="player_switch_source">切换线路</string>
+    <string name="player_switched_source">已切换到%1$s</string>
+    <string name="player_resume">已从 %1$s 继续播放</string>
+    <string name="player_next_episode">正在播放下一集…</string>
+    <string name="server_notification_title">BaleCast TV</string>
+    <string name="server_notification_text">可接收手机推送的视频</string>
+    <string name="server_notification_channel">BaleCast 局域网</string>
+    <string name="source_unavailable">不可用</string>
+    <string name="source_playable">可播放</string>
+</resources>

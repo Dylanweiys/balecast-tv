@@ -1,6 +1,7 @@
 package com.balecast.tv.data
 
 import com.balecast.tv.server.PhonePage
+import com.balecast.tv.server.SupportedLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,13 +23,15 @@ class HistoryTitleTest {
 
     @Test
     fun phoneHistoryRowsDoNotRenderRawUrls() {
-        val html = PhonePage.HTML
+        val html = PhonePage.html(SupportedLanguage.ZH)
         assertTrue(html.contains("最近播放"))
         assertFalse(html.contains("escapeHtml(it.url)"))
         assertTrue(html.contains("data-url"))
-        assertTrue(html.contains("it.title || \"未命名\""))
+        assertTrue(html.contains("it.title || t(\"untitled\")"))
         assertTrue(html.contains("it.episodeLabel"))
-        assertTrue(html.contains("看到 "))
+        assertTrue(html.contains("progressText"))
         assertTrue(html.contains("it.customTitle"))
+        assertFalse(html.contains("清空记录"))
+        assertFalse(html.contains("再次播放"))
     }
 }

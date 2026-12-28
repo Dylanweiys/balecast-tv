@@ -20,10 +20,10 @@ object HttpClients {
         synchronized(this) {
             htmlClient?.let { return it }
             val client = baseBuilder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(25, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(16, TimeUnit.SECONDS)
                 .build()
             htmlClient = client
             return client
@@ -49,10 +49,10 @@ object HttpClients {
         synchronized(this) {
             probeClient?.let { return it }
             val client = baseBuilder()
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .writeTimeout(8, TimeUnit.SECONDS)
-                .callTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .writeTimeout(6, TimeUnit.SECONDS)
+                .callTimeout(8, TimeUnit.SECONDS)
                 .build()
             probeClient = client
             return client

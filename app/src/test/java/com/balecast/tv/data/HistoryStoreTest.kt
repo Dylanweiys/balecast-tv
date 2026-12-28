@@ -280,6 +280,60 @@ class HistoryStoreTest {
     }
 
     @Test
+    fun progressSaveAndSecondShowKeepEarlierHistoryEntry() {
+        val store = HistoryStore(MemoryHistoryPersistence())
+        val firstUrl = "https://video.example.com/player/vod/3-1001-22.html"
+        val secondUrl = "https://www.example.com/video/show-2"
+        store.upsert(
+            HistoryWrite(
+                title = "示例剧集甲",
+                url = firstUrl,
+                seriesKey = "olevod:1001",
+                seriesTitle = "示例剧集甲",
+                episodeLabel = "第22集",
+                relatedUrls = listOf(
+                    firstUrl,
+                    "https://video.example.com/player/vod/3-1001-23.html"
+                ),
+                playedAt = 1L
+            )
+        )
+        store.upsert(
+            HistoryWrite(
+                title = "示例剧集乙",
+                url = secondUrl,
+                seriesKey = "url:https://www.example.com/video/show-2",
+                seriesTitle = "示例剧集乙",
+                episodeLabel = "第7集",
+                relatedUrls = listOf(secondUrl),
+                playedAt = 2L
+            )
+        )
+        store.updateProgress(secondUrl, 2_758_191L, 5_787_298L)
+        store.upsert(
+            HistoryWrite(
+                title = "示例剧集乙",
+                url = secondUrl,
+                seriesKey = "url:https://www.example.com/video/show-2",
+                seriesTitle = "示例剧集乙",
+                episodeLabel = "第7集",
+                relatedUrls = listOf(secondUrl),
+                positionMs = 2_758_191L,
+                durationMs = 5_787_298L,
+                playedAt = 3L
+            )
+        )
+        val items = store.list()
+        assertEquals(2, items.size)
+        assertEquals(secondUrl, items[0].url)
+        assertEquals(2_758_191L, items[0].positionMs)
+        val first = items.first { it.seriesKey == "olevod:1001" }
+        assertEquals(firstUrl, first.url)
+        assertEquals("示例剧集甲", first.title)
+        assertEquals("第22集", first.episodeLabel)
+    }
+
+    @Test
     fun laterCustomTitleUpdatesExistingSeriesHistory() {
         val store = HistoryStore(MemoryHistoryPersistence())
         val url = "https://www.bilibili.com/video/BV1000000001?p=1"
