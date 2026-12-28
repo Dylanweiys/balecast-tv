@@ -19,6 +19,7 @@ object SeriesKeys {
 
     fun infer(url: String): String {
         bilibiliKey(url)?.let { return it }
+        olevodKey(url)?.let { return it }
         cmsKey(url)?.let { return it }
         val normalized = normalizeUrl(url)
         return if (normalized.isBlank()) "" else "url:$normalized"
@@ -30,6 +31,11 @@ object SeriesKeys {
         playlist.episodes.forEach { if (it.url.isNotBlank()) urls.add(it.url) }
         sources.forEach { if (it.url.isNotBlank()) urls.add(it.url) }
         return urls.toList()
+    }
+
+    fun olevodKey(url: String): String? {
+        val target = OlevodUrls.parse(url) ?: return null
+        return OlevodUrls.seriesKey(target.vodId)
     }
 
     fun cmsKey(url: String): String? {

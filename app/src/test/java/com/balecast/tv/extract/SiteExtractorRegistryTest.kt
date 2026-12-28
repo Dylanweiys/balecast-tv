@@ -9,7 +9,7 @@ class SiteExtractorRegistryTest {
     @Test
     fun registersDirectBilibiliThenGenericCms() {
         val registry = SiteExtractorRegistry.default()
-        assertEquals(listOf("direct", "bilibili", "generic-cms"), registry.ids())
+        assertEquals(listOf("direct", "bilibili", "olevod", "generic-cms"), registry.ids())
         assertEquals("direct", registry.extractorFor("https://cdn.example.com/a.mp4")?.id)
         assertEquals("bilibili", registry.extractorFor("https://m.bilibili.com/video/BV1000000001")?.id)
         assertEquals("bilibili", registry.extractorFor("https://b23.tv/abcdef")?.id)
