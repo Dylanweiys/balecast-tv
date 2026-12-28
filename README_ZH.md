@@ -2,9 +2,9 @@
 
 ![BaleCast TV](docs/banner.png)
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [日本語](README_JA.md) | [한국어](README_KO.md) | [Español](README_ES.md)
 
-BaleCast TV（`com.balecast.tv`）是一款面向 Android TV 的局域网无广告投屏播放器。在手机上粘贴视频网页或 `.m3u8` / `.mp4` 直链，电视解析出视频流并全屏播放。
+BaleCast TV（`com.balecast.tv`）是一款面向 Android TV 的局域网无广告视频播放器。在手机上粘贴视频网页或 `.m3u8` / `.mp4` 直链，电视解析出视频流并全屏播放。
 
 ## 功能亮点
 
@@ -38,7 +38,7 @@ adb install -r balecast-tv-v1.1.0.apk
 3. 粘贴视频网页或直链。标题栏可填写自定义标题，填写后会优先于网页提取标题。
 4. 点击 **推送播放**。之后可用电视遥控器暂停、快进、选集或切换线路。电视正在播放时，手机页也可切换线路和选集。
 
-电视遥控器：确认键播放/暂停，左右键快退/快进 15 秒，下键/上键/菜单打开选集，返回键退出播放。
+电视遥控器：确认键播放/暂停，左右键快退/快进 15 秒，上下键显示控制栏（再按一次下键可聚焦选集/线路），返回键退出播放。
 
 iOS 快捷指令可访问：`http://<电视IP>:8080/play?url=<编码后的链接>&title=<可选标题>`。
 

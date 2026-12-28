@@ -2,7 +2,7 @@
 
 ![BaleCast TV](docs/banner.png)
 
-**English** | [简体中文](README_ZH.md)
+**English** | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Español](README_ES.md)
 
 BaleCast TV (`com.balecast.tv`) is an ad-free LAN link-to-TV streaming player for Android TV. Paste a video page or a direct `.m3u8` / `.mp4` URL on your phone, and the TV extracts the stream and plays it fullscreen.
 
@@ -38,7 +38,7 @@ You can also copy the APK to a USB drive and install it with the TV file manager
 3. Paste a video page or direct stream URL. An optional title overrides the extracted page title.
 4. Tap **Push to TV**. Use the TV remote to pause, seek, switch episodes, or change sources. The phone page can switch sources and episodes while the TV is playing.
 
-TV remote: OK play/pause, Left/Right seek 15 seconds, Down/Up/Menu open the episode list, Back exits playback.
+TV remote: OK play/pause, Left/Right seek 15 seconds, Up/Down show controls (press Down again to focus Episodes / Sources), Back exits.
 
 iOS Shortcuts can call `http://<TV_IP>:8080/play?url=<encoded-url>&title=<optional-title>`.
 
