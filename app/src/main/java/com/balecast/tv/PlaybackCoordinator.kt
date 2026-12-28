@@ -1,0 +1,531 @@
+package com.balecast.tv
+
+import android.os.Handler
+import android.os.Looper
+import com.balecast.tv.data.HistoryStore
+import com.balecast.tv.data.PlaybackTitle
+import com.balecast.tv.data.ResumePolicy
+import com.balecast.tv.data.ResumeStore
+import com.balecast.tv.data.HistoryWrite
+import com.balecast.tv.extract.EpisodePlaylist
+import com.balecast.tv.extract.QualityInfo
+import com.balecast.tv.extract.SeriesKeys
+import com.balecast.tv.extract.SourceRanker
+import com.balecast.tv.server.EpisodeItem
+import com.balecast.tv.server.HistoryItem
+import com.balecast.tv.server.PlaybackGateway
+import com.balecast.tv.server.PlaybackStatus
+import com.balecast.tv.server.SourceItem
+import com.balecast.tv.server.StatusSnapshot
+import com.balecast.tv.sniff.CapturedHeaders
+import com.balecast.tv.sniff.StreamCandidate
+import com.balecast.tv.sniff.StreamClassifier
+import java.util.concurrent.CopyOnWriteArrayList
+
+data class PlayRequest(
+    val pageUrl: String,
+    val title: String,
+    val customTitle: Boolean = false,
+    val forceSource: Boolean = false
+)
+
+data class ResolvedStream(
+    val pageUrl: String,
+    val title: String,
+    val streamUrl: String,
+    val headers: CapturedHeaders
+)
+
+interface CoordinatorListener {
+    fun onStateChanged(snapshot: StatusSnapshot) {}
+    fun onSniffRequested(request: PlayRequest) {}
+    fun onPlayResolved(stream: ResolvedStream) {}
+    fun onControl(action: String) {}
+    fun onStopPlayback() {}
+}
+
+class PlaybackCoordinator(
+    private val historyStore: HistoryStore,
+    private val resumeStore: ResumeStore
+) : PlaybackGateway {
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = CopyOnWriteArrayList<CoordinatorListener>()
+
+    @Volatile private var status: PlaybackStatus = PlaybackStatus.IDLE
+    @Volatile private var title: String = ""
+    @Volatile private var url: String = ""
+    @Volatile private var message: String = ""
+    @Volatile private var positionMs: Long = 0L
+    @Volatile private var durationMs: Long = 0L
+    @Volatile private var playing: Boolean = false
+    @Volatile private var busy: Boolean = false
+    @Volatile private var episodes: List<EpisodeItem> = emptyList()
+    @Volatile private var currentEpisodeIndex: Int = -1
+    @Volatile private var sources: List<SourceItem> = emptyList()
+    @Volatile private var sourceName: String = ""
+    @Volatile private var resolution: String = ""
+    @Volatile private var forceSource: Boolean = false
+    @Volatile private var failedSources: MutableSet<String> = linkedSetOf()
+    @Volatile private var seriesKey: String = ""
+    @Volatile private var seriesTitle: String = ""
+    @Volatile private var episodeLabel: String = ""
+    @Volatile private var relatedUrls: List<String> = emptyList()
+    @Volatile private var customTitle: Boolean = false
+
+    fun addListener(listener: CoordinatorListener) {
+        listeners.addIfAbsent(listener)
+    }
+
+    fun removeListener(listener: CoordinatorListener) {
+        listeners.remove(listener)
+    }
+
+    override fun status(): StatusSnapshot = StatusSnapshot(
+        status = status,
+        title = title,
+        url = url,
+        message = message,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        playing = playing,
+        episodes = episodes.mapIndexed { index, item -> item.copy(current = index == currentEpisodeIndex) },
+        currentEpisodeIndex = currentEpisodeIndex,
+        sources = visibleSources(),
+        sourceName = sourceName,
+        resolution = resolution
+    )
+
+    override fun play(url: String, title: String?): Boolean = play(url, title, false)
+
+    override fun play(url: String, title: String?, forceSource: Boolean): Boolean {
+        val cleanUrl = url.trim()
+        if (!StreamClassifier.isHttpUrl(cleanUrl)) return false
+        val inferredKey = SeriesKeys.infer(cleanUrl)
+        val inPlaylist = episodes.any { EpisodePlaylist.sameUrl(it.url, cleanUrl) }
+        val inSources = sources.any { EpisodePlaylist.sameUrl(it.url, cleanUrl) }
+        val sameSeries = seriesKey.isNotBlank() && inferredKey == seriesKey
+        val continuingSeries = inPlaylist || inSources || sameSeries
+        val existing = historyStore.findMatch(
+            cleanUrl,
+            if (continuingSeries) seriesKey.ifBlank { inferredKey } else inferredKey,
+            if (continuingSeries) relatedUrls else listOf(cleanUrl)
+        )
+        val decision = PlaybackTitle.decide(
+            incomingTitle = title,
+            sessionCustomTitle = this.customTitle,
+            sessionTitle = this.title,
+            sessionSeriesTitle = this.seriesTitle,
+            continuingSeries = continuingSeries,
+            history = existing,
+            url = cleanUrl
+        )
+        val displayTitle = decision.title
+        this.url = cleanUrl
+        this.title = displayTitle
+        this.customTitle = decision.customTitle
+        this.message = ""
+        this.busy = true
+        this.forceSource = forceSource
+        if (!forceSource) {
+            failedSources.clear()
+            resolution = ""
+        }
+        val playlistIndex = episodes.indexOfFirst { EpisodePlaylist.sameUrl(it.url, cleanUrl) }
+        if (playlistIndex >= 0) {
+            currentEpisodeIndex = playlistIndex
+            episodes = episodes.mapIndexed { index, item -> item.copy(current = index == playlistIndex) }
+            episodeLabel = episodes[playlistIndex].title
+        } else if (!continuingSeries) {
+            episodes = emptyList()
+            currentEpisodeIndex = -1
+            sources = emptyList()
+            seriesKey = inferredKey
+            seriesTitle = if (decision.customTitle) existing?.takeIf { !it.customTitle }?.title.orEmpty() else displayTitle
+            episodeLabel = ""
+            relatedUrls = listOf(cleanUrl)
+        }
+        relatedUrls = SeriesKeys.relatedUrls(cleanUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+            .ifEmpty { listOf(cleanUrl) }
+        if (!continuingSeries || seriesKey.isBlank()) seriesKey = inferredKey
+        historyStore.upsert(
+            HistoryWrite(
+                title = displayTitle,
+                url = cleanUrl,
+                seriesKey = seriesKey.ifBlank { inferredKey },
+                seriesTitle = seriesTitle.ifBlank { displayTitle },
+                episodeLabel = episodeLabel,
+                relatedUrls = relatedUrls,
+                customTitle = decision.customTitle
+            )
+        )
+        if (StreamClassifier.isDirectStream(cleanUrl)) {
+            setStatus(PlaybackStatus.PLAYING, "直链播放")
+            val stream = ResolvedStream(
+                pageUrl = cleanUrl,
+                title = displayTitle,
+                streamUrl = cleanUrl,
+                headers = CapturedHeaders(
+                    referer = originOf(cleanUrl)?.plus("/") ?: cleanUrl,
+                    origin = originOf(cleanUrl),
+                    userAgent = DEFAULT_UA
+                )
+            )
+            main.post {
+                listeners.forEach { it.onPlayResolved(stream) }
+                notifyState()
+            }
+        } else {
+            setStatus(PlaybackStatus.SNIFFING, "正在读取页面配置")
+            val request = PlayRequest(cleanUrl, displayTitle, decision.customTitle, forceSource)
+            main.post {
+                listeners.forEach { it.onSniffRequested(request) }
+                notifyState()
+            }
+        }
+        return true
+    }
+
+    override fun control(action: String): Boolean {
+        if (status != PlaybackStatus.PLAYING && action != "stop") return false
+        main.post {
+            if (action == "stop") {
+                listeners.forEach { it.onStopPlayback() }
+            } else {
+                listeners.forEach { it.onControl(action) }
+            }
+        }
+        if (action == "stop") {
+            markIdle("已停止")
+        }
+        return true
+    }
+
+    override fun history(): List<HistoryItem> = historyStore.list().map { item ->
+        val resume = resumeStore.get(item.url)
+        item.copy(
+            positionMs = resume?.positionMs ?: item.positionMs,
+            durationMs = resume?.durationMs ?: item.durationMs
+        )
+    }
+
+    override fun clearHistory() {
+        historyStore.clear()
+        resumeStore.clearAll()
+        main.post { notifyState() }
+    }
+
+    override fun deleteHistory(url: String): Boolean {
+        val removed = historyStore.delete(url)
+        resumeStore.clear(url)
+        main.post { notifyState() }
+        return removed
+    }
+
+    fun resumeKey(pageUrl: String, streamUrl: String = ""): String {
+        return pageUrl.ifBlank { streamUrl }
+    }
+
+    fun resumePosition(pageUrl: String, streamUrl: String = ""): Long? {
+        ResumePolicy.resumePosition(resumeStore.get(resumeKey(pageUrl, streamUrl)))?.let { return it }
+        sources.forEach { source ->
+            ResumePolicy.resumePosition(resumeStore.get(source.url))?.let { return it }
+        }
+        return null
+    }
+
+    fun saveProgress(pageUrl: String, streamUrl: String, positionMs: Long, durationMs: Long) {
+        val key = resumeKey(pageUrl, streamUrl)
+        if (key.isBlank()) return
+        resumeStore.save(key, positionMs, durationMs)
+        historyStore.updateProgress(key, positionMs, durationMs)
+    }
+
+    fun clearProgress(pageUrl: String, streamUrl: String = "") {
+        val key = resumeKey(pageUrl, streamUrl)
+        if (key.isNotBlank()) resumeStore.clear(key)
+    }
+
+    fun applySources(next: List<SourceItem>, selectedUrl: String, name: String = "", quality: String = "") {
+        sources = next.map { item -> item.copy(current = EpisodePlaylist.sameUrl(item.url, selectedUrl)) }
+        sourceName = name.ifBlank { sources.firstOrNull { it.current }?.name.orEmpty() }
+        if (quality.isNotBlank()) resolution = quality
+        if (selectedUrl.isNotBlank()) url = selectedUrl
+        relatedUrls = SeriesKeys.relatedUrls(url, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+        persistHistory()
+        main.post { notifyState() }
+    }
+
+    fun updateResolution(width: Int, height: Int) {
+        if (width <= 0 && height <= 0) return
+        val label = QualityInfo.labelOf(width, height)
+        if (label.isNotBlank()) resolution = label
+        sources = sources.map { item ->
+            if (EpisodePlaylist.sameUrl(item.url, url)) {
+                item.copy(
+                    width = width,
+                    height = height,
+                    quality = label.ifBlank { SourceRanker.displayQuality(item.copy(width = width, height = height)) },
+                    playable = true,
+                    measured = true
+                )
+            } else {
+                item
+            }
+        }
+        val switched = maybeVerifyBetterSource()
+        if (!switched) main.post { notifyState() }
+    }
+
+    private fun maybeVerifyBetterSource(): Boolean {
+        if (forceSource) return false
+        val current = sources.firstOrNull { EpisodePlaylist.sameUrl(it.url, url) } ?: return false
+        val currentTier = SourceRanker.tier(current)
+        if (currentTier == SourceRanker.TIER_1080 || currentTier == SourceRanker.TIER_ABOVE_1080) return false
+        val untested = SourceRanker.ranked(sources).firstOrNull { source ->
+            source.playable &&
+                source.streamUrl.isNotBlank() &&
+                !source.measured &&
+                !EpisodePlaylist.sameUrl(source.url, url) &&
+                EpisodePlaylist.normalize(source.url) !in failedSources
+        }
+        if (untested != null) {
+            switchToSource(untested, "正在核验线路 ${untested.name} 的真实画质")
+            return true
+        }
+        val best = SourceRanker.selectBest(sources.filter { it.measured || it.playable })
+        if (best != null && !EpisodePlaylist.sameUrl(best.url, url) && SourceRanker.tier(best) < currentTier) {
+            switchToSource(best, "已切换到更清晰的线路 ${best.name}")
+            return true
+        }
+        return false
+    }
+
+    private fun switchToSource(next: SourceItem, message: String) {
+        sources = sources.map { item -> item.copy(current = EpisodePlaylist.sameUrl(item.url, next.url)) }
+        sourceName = next.name
+        resolution = next.quality
+        url = next.url
+        setStatus(PlaybackStatus.PLAYING, message)
+        val stream = ResolvedStream(
+            pageUrl = next.url,
+            title = title,
+            streamUrl = next.streamUrl,
+            headers = CapturedHeaders(
+                referer = originOf(next.url)?.plus("/") ?: next.url,
+                origin = originOf(next.url),
+                userAgent = DEFAULT_UA
+            )
+        )
+        main.post {
+            listeners.forEach { it.onPlayResolved(stream) }
+            notifyState()
+        }
+    }
+
+    private fun visibleSources(): List<SourceItem> {
+        return SourceRanker.playableVisible(sources).map { item ->
+            item.copy(current = EpisodePlaylist.sameUrl(item.url, url))
+        }
+    }
+
+    fun tryFallbackSource(): SourceItem? {
+        if (forceSource) return null
+        val current = url
+        if (current.isNotBlank()) failedSources.add(EpisodePlaylist.normalize(current))
+        val next = SourceRanker.ranked(sources).firstOrNull { source ->
+            source.playable &&
+                source.streamUrl.isNotBlank() &&
+                EpisodePlaylist.normalize(source.url) !in failedSources
+        } ?: return null
+        sources = sources.map { item ->
+            if (EpisodePlaylist.normalize(item.url) in failedSources) {
+                item.copy(playable = false, quality = "不可用", current = false)
+            } else {
+                item.copy(current = EpisodePlaylist.sameUrl(item.url, next.url))
+            }
+        }
+        switchToSource(next, "正在切换备用线路 ${next.name}")
+        return next
+    }
+
+    fun applyPlaylist(playlist: EpisodePlaylist, pageUrl: String) {
+        if (playlist.episodes.size > 1) {
+            val aligned = playlist.withCurrent(pageUrl)
+            episodes = aligned.episodes
+            currentEpisodeIndex = aligned.currentEpisodeIndex
+        } else {
+            val existingIndex = episodes.indexOfFirst { EpisodePlaylist.sameUrl(it.url, pageUrl) }
+            if (existingIndex >= 0) {
+                currentEpisodeIndex = existingIndex
+                episodes = episodes.mapIndexed { index, item -> item.copy(current = index == existingIndex) }
+            }
+        }
+        val current = episodes.firstOrNull { it.current } ?: episodes.getOrNull(currentEpisodeIndex)
+        if (current != null) episodeLabel = current.title
+        relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+        persistHistory()
+        main.post { notifyState() }
+    }
+
+    fun applySeriesMeta(pageUrl: String, key: String?, title: String?, label: String?) {
+        if (!key.isNullOrBlank()) seriesKey = key
+        if (!title.isNullOrBlank()) {
+            seriesTitle = title.trim()
+            if (!customTitle) this.title = seriesTitle
+        }
+        if (!label.isNullOrBlank()) episodeLabel = label.trim()
+        relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+        persistHistory()
+    }
+
+    fun hasNextEpisode(): Boolean {
+        return currentEpisodeIndex >= 0 && currentEpisodeIndex + 1 < episodes.size
+    }
+
+    fun playNextEpisode(): Boolean {
+        if (!hasNextEpisode()) return false
+        val next = episodes[currentEpisodeIndex + 1]
+        return play(next.url, null)
+    }
+
+    fun applyPageTitle(request: PlayRequest, pageTitle: String?): PlayRequest {
+        if (customTitle || request.customTitle) {
+            customTitle = true
+            return request.copy(title = title.ifBlank { request.title }, customTitle = true)
+        }
+        val extracted = seriesTitle.ifBlank { pageTitle?.trim().orEmpty() }
+        if (extracted.isBlank()) return request
+        val cleaned = PlaybackTitle.afterExtraction(false, title, seriesTitle, pageTitle, request.pageUrl)
+        if (cleaned.isBlank()) return request
+        if (episodeLabel.isNotBlank() && cleaned == episodeLabel && title.isNotBlank() && title != episodeLabel) {
+            return request.copy(title = title)
+        }
+        title = cleaned
+        seriesTitle = cleaned
+        historyStore.updateTitle(request.pageUrl, cleaned, seriesTitle = cleaned, episodeLabel = episodeLabel)
+        persistHistory()
+        return request.copy(title = cleaned)
+    }
+
+    private fun persistHistory() {
+        if (url.isBlank()) return
+        historyStore.upsert(
+            HistoryWrite(
+                title = title,
+                url = url,
+                seriesKey = seriesKey.ifBlank { SeriesKeys.infer(url) },
+                seriesTitle = seriesTitle.ifBlank { title },
+                episodeLabel = episodeLabel,
+                relatedUrls = relatedUrls.ifEmpty { listOf(url) },
+                customTitle = customTitle
+            )
+        )
+    }
+
+    fun updateResolvingMessage(detail: String) {
+        if (status == PlaybackStatus.SNIFFING) {
+            message = detail
+            main.post { notifyState() }
+        }
+    }
+
+    fun onStreamFound(request: PlayRequest, candidate: StreamCandidate, cookie: String?) {
+        val headers = candidate.headers.copy(
+            cookie = cookie ?: candidate.headers.cookie,
+            userAgent = candidate.headers.userAgent ?: DEFAULT_UA,
+            referer = candidate.headers.referer ?: (originOf(request.pageUrl)?.plus("/") ?: request.pageUrl),
+            origin = candidate.headers.origin ?: originOf(request.pageUrl)
+        )
+        val stream = ResolvedStream(request.pageUrl, request.title.ifBlank { title }, candidate.url, headers)
+        setStatus(PlaybackStatus.PLAYING, "开始播放")
+        main.post {
+            listeners.forEach { it.onPlayResolved(stream) }
+            notifyState()
+        }
+    }
+
+    fun onSniffFailed(reason: String) {
+        busy = false
+        playing = false
+        setStatus(PlaybackStatus.ERROR, reason)
+        main.post { notifyState() }
+    }
+
+    fun onSniffCancelled() {
+        markIdle("已取消解析")
+    }
+
+    fun updateProgress(positionMs: Long, durationMs: Long, playing: Boolean) {
+        this.positionMs = positionMs
+        this.durationMs = durationMs
+        this.playing = playing
+        if (status != PlaybackStatus.PLAYING) {
+            setStatus(PlaybackStatus.PLAYING, message)
+        }
+    }
+
+    fun onPlaybackEnded() {
+        clearProgress(url)
+        markIdle("播放结束")
+    }
+
+    fun onPlaybackError(reason: String) {
+        busy = false
+        playing = false
+        setStatus(PlaybackStatus.ERROR, reason)
+        main.post { notifyState() }
+    }
+
+    fun markIdle(reason: String = "") {
+        busy = false
+        playing = false
+        positionMs = 0L
+        durationMs = 0L
+        episodes = emptyList()
+        currentEpisodeIndex = -1
+        sources = emptyList()
+        sourceName = ""
+        resolution = ""
+        forceSource = false
+        failedSources.clear()
+        seriesKey = ""
+        seriesTitle = ""
+        episodeLabel = ""
+        relatedUrls = emptyList()
+        customTitle = false
+        setStatus(PlaybackStatus.IDLE, reason)
+        main.post { notifyState() }
+    }
+
+    private fun setStatus(next: PlaybackStatus, msg: String) {
+        status = next
+        message = msg
+    }
+
+    private fun notifyState() {
+        val snapshot = status()
+        listeners.forEach { it.onStateChanged(snapshot) }
+    }
+
+    companion object {
+        const val DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 9; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.210 Mobile Safari/537.36"
+
+        fun originOf(url: String): String? {
+            return try {
+                val uri = java.net.URI(url)
+                val scheme = uri.scheme ?: return null
+                val host = uri.host ?: return null
+                val port = uri.port
+                if (port > 0 && port != 80 && port != 443) "$scheme://$host:$port" else "$scheme://$host"
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun guessTitle(url: String): String {
+            val host = StreamClassifier.hostOf(url)
+            return host.ifBlank { url }
+        }
+    }
+}

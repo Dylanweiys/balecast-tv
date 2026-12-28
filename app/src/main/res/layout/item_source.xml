@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sourceLabel"
+    android:layout_width="wrap_content"
+    android:layout_height="52dp"
+    android:layout_margin="6dp"
+    android:background="@drawable/bg_episode"
+    android:ellipsize="end"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:gravity="center"
+    android:minWidth="140dp"
+    android:maxLines="1"
+    android:paddingHorizontal="16dp"
+    android:textColor="@color/text_primary"
+    android:textSize="16sp"
+    android:textStyle="bold" />

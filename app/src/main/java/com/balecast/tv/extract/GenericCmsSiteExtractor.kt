@@ -1,0 +1,355 @@
+package com.balecast.tv.extract
+
+import com.balecast.tv.net.ResolveSession
+import com.balecast.tv.server.SourceItem
+import com.balecast.tv.sniff.StreamClassifier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class GenericCmsSiteExtractor : SiteExtractor {
+    override val id: String = "generic-cms"
+    override val claimsExclusively: Boolean = true
+
+    override fun canHandle(url: String): Boolean = StreamClassifier.isHttpUrl(url)
+
+    override fun extract(request: ExtractionRequest): ExtractionResult {
+        val fetcher = request.fetcher
+        val pageUrl = request.url
+        val result = when (val fetched = fetcher.fetch(pageUrl)) {
+            is FetchResult.Ok -> resolveHtml(request, fetched)
+            is FetchResult.HttpError -> ExtractionResult.Fallback(
+                title = null,
+                detail = "页面请求失败：HTTP ${fetched.code}",
+                playlist = playlistForPage(pageUrl, "")
+            )
+            is FetchResult.NetworkError -> ExtractionResult.Fallback(
+                title = null,
+                detail = fetched.message,
+                playlist = playlistForPage(pageUrl, "")
+            )
+        }
+        return attachSeries(result, pageUrl)
+    }
+
+    private fun attachSeries(result: ExtractionResult, pageUrl: String): ExtractionResult {
+        return when (result) {
+            is ExtractionResult.Playable -> {
+                val meta = seriesMeta(result.pageUrl.ifBlank { pageUrl }, result.title, result.playlist)
+                result.copy(
+                    seriesKey = meta.seriesKey,
+                    seriesTitle = meta.seriesTitle,
+                    episodeLabel = meta.episodeLabel
+                )
+            }
+            is ExtractionResult.Fallback -> {
+                val meta = seriesMeta(pageUrl, result.title, result.playlist)
+                result.copy(
+                    seriesKey = meta.seriesKey,
+                    seriesTitle = meta.seriesTitle,
+                    episodeLabel = meta.episodeLabel
+                )
+            }
+        }
+    }
+
+    private fun resolveHtml(request: ExtractionRequest, fetched: FetchResult.Ok): ExtractionResult {
+        val fetcher = request.fetcher
+        val prober = request.prober
+        val pageUrl = request.url
+        val html = fetched.body
+        val finalUrl = pageUrl.ifBlank { fetched.finalUrl }
+        val extracted = HtmlStreamExtractor.extract(html, finalUrl)
+        val discovered = SourceExtractor.discover(html, finalUrl)
+        val playlist = playlistForPage(finalUrl, html)
+        if (discovered.size <= 1) {
+            return singleSource(request, finalUrl, extracted, playlist, discovered)
+        }
+        val probed = probeSources(fetcher, prober, discovered, finalUrl, extracted)
+        val selected = if (request.forceSource) {
+            probed.firstOrNull { EpisodePlaylist.sameUrl(it.url, finalUrl) } ?: probed.firstOrNull()
+        } else {
+            SourceRanker.selectBest(probed) ?: probed.firstOrNull { EpisodePlaylist.sameUrl(it.url, finalUrl) }
+        }
+        val marked = probed.map { it.copy(current = selected != null && EpisodePlaylist.sameUrl(it.url, selected.url)) }
+        if (request.forceSource) {
+            val forced = marked.firstOrNull { it.current } ?: marked.first()
+            return playSelected(request, forced, extracted, playlist, marked, finalUrl)
+        }
+        if (selected != null && selected.playable && selected.streamUrl.isNotBlank()) {
+            val selectedPlaylist = playlistFor(fetcher, selected.url, finalUrl, playlist)
+            return ExtractionResult.Playable(
+                streamUrl = selected.streamUrl,
+                title = extracted.title,
+                source = selected.name,
+                pageUrl = selected.url,
+                playlist = selectedPlaylist,
+                sources = marked,
+                sourceName = selected.name,
+                quality = selected.quality
+            )
+        }
+        return singleSource(request, finalUrl, extracted, playlist, discovered, marked)
+    }
+
+    private fun playSelected(
+        request: ExtractionRequest,
+        selected: SourceItem,
+        originalExtract: ExtractedPage,
+        originalPlaylist: EpisodePlaylist,
+        sources: List<SourceItem>,
+        originalUrl: String
+    ): ExtractionResult {
+        val fetcher = request.fetcher
+        if (selected.streamUrl.isNotBlank()) {
+            return ExtractionResult.Playable(
+                streamUrl = selected.streamUrl,
+                title = originalExtract.title,
+                source = selected.name,
+                pageUrl = selected.url,
+                playlist = playlistFor(fetcher, selected.url, originalUrl, originalPlaylist),
+                sources = sources,
+                sourceName = selected.name,
+                quality = selected.quality
+            )
+        }
+        val fetched = fetcher.fetch(selected.url)
+        if (fetched is FetchResult.Ok) {
+            val extracted = HtmlStreamExtractor.extract(fetched.body, selected.url)
+            val stream = extracted.streamUrl
+            if (!stream.isNullOrBlank()) {
+                return ExtractionResult.Playable(
+                    streamUrl = stream,
+                    title = extracted.title ?: originalExtract.title,
+                    source = selected.name,
+                    pageUrl = selected.url,
+                    playlist = playlistForPage(selected.url, fetched.body),
+                    sources = sources,
+                    sourceName = selected.name,
+                    quality = selected.quality
+                )
+            }
+            return ExtractionResult.Fallback(
+                extracted.title ?: originalExtract.title,
+                "页面已下载，但未直接解析到播放地址，改用网页嗅探",
+                playlistForPage(selected.url, fetched.body),
+                sources
+            )
+        }
+        return ExtractionResult.Fallback(
+            originalExtract.title,
+            "线路页面请求失败，改用网页嗅探",
+            originalPlaylist,
+            sources
+        )
+    }
+
+    private fun singleSource(
+        request: ExtractionRequest,
+        pageUrl: String,
+        extracted: ExtractedPage,
+        playlist: EpisodePlaylist,
+        discovered: List<DiscoveredSource>,
+        probed: List<SourceItem> = emptyList()
+    ): ExtractionResult {
+        val stream = extracted.streamUrl
+        val measured = if (!stream.isNullOrBlank() && probed.isEmpty()) {
+            SourceProber(request.prober).measure(stream, PlaybackHeaders(referer = pageUrl))
+        } else {
+            QualityInfo()
+        }
+        val sources = probed.ifEmpty {
+            discovered.map {
+                val current = EpisodePlaylist.sameUrl(it.url, pageUrl)
+                SourceItem(
+                    name = it.name,
+                    url = it.url,
+                    quality = if (current) measured.label else "",
+                    playable = !stream.isNullOrBlank() && current,
+                    current = current,
+                    streamUrl = if (current) stream.orEmpty() else "",
+                    width = if (current) measured.width else 0,
+                    height = if (current) measured.height else 0,
+                    bandwidth = if (current) measured.bandwidth else 0,
+                    original = it.original,
+                    measured = current && measured.measured
+                )
+            }
+        }
+        return if (!stream.isNullOrBlank()) {
+            ExtractionResult.Playable(
+                streamUrl = stream,
+                title = extracted.title,
+                source = extracted.source,
+                pageUrl = pageUrl,
+                playlist = playlist,
+                sources = sources,
+                sourceName = sources.firstOrNull { it.current }?.name.orEmpty(),
+                quality = sources.firstOrNull { it.current }?.quality.orEmpty().ifBlank { measured.label }
+            )
+        } else {
+            ExtractionResult.Fallback(
+                extracted.title,
+                "页面已下载，但未直接解析到播放地址，改用网页嗅探",
+                playlist,
+                sources
+            )
+        }
+    }
+
+    private fun probeSources(
+        fetcher: PageLoader,
+        prober: StreamProber,
+        discovered: List<DiscoveredSource>,
+        originalUrl: String,
+        originalExtract: ExtractedPage
+    ): List<SourceItem> {
+        val capped = capCandidates(discovered)
+        val pool = Executors.newFixedThreadPool(MAX_CONCURRENT_PROBES.coerceAtMost(capped.size.coerceAtLeast(1)))
+        val token = ResolveSession.current()
+        return try {
+            val futures = capped.map { candidate ->
+                pool.submit<SourceItem> {
+                    if (!ResolveSession.isActive(token)) {
+                        unplayable(candidate, "已取消解析")
+                    } else {
+                        probeOne(fetcher, prober, candidate, originalUrl, originalExtract)
+                    }
+                }
+            }
+            futures.mapIndexed { index, future ->
+                val candidate = capped[index]
+                try {
+                    var waited = 0L
+                    while (!future.isDone && waited < 24_000L && ResolveSession.isActive(token)) {
+                        try {
+                            return@mapIndexed future.get(200, TimeUnit.MILLISECONDS)
+                        } catch (_: java.util.concurrent.TimeoutException) {
+                            waited += 200L
+                        }
+                    }
+                    if (future.isDone) future.get() else {
+                        future.cancel(true)
+                        unplayable(candidate, "探测超时")
+                    }
+                } catch (_: Exception) {
+                    unplayable(candidate, "探测失败")
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun probeOne(
+        fetcher: PageLoader,
+        prober: StreamProber,
+        candidate: DiscoveredSource,
+        originalUrl: String,
+        originalExtract: ExtractedPage
+    ): SourceItem {
+        val extracted: ExtractedPage
+        if (EpisodePlaylist.sameUrl(candidate.url, originalUrl)) {
+            extracted = originalExtract
+        } else {
+            when (val fetched = fetcher.fetch(candidate.url)) {
+                is FetchResult.Ok -> {
+                    extracted = HtmlStreamExtractor.extract(fetched.body, candidate.url)
+                }
+                is FetchResult.HttpError -> return unplayable(candidate, "HTTP ${fetched.code}")
+                is FetchResult.NetworkError -> return unplayable(candidate, fetched.message)
+            }
+        }
+        val stream = extracted.streamUrl
+        if (stream.isNullOrBlank()) {
+            return unplayable(candidate, "未解析到播放地址")
+        }
+        if (!ResolveSession.isActive(ResolveSession.current())) {
+            return unplayable(candidate, "已取消解析", stream)
+        }
+        val probe = prober.probe(stream, candidate.url)
+        if (!probe.playable) {
+            return unplayable(candidate, probe.detail.ifBlank { "不可用" }, stream)
+        }
+        val quality = measuredQuality(probe.quality, stream)
+        return SourceItem(
+            name = candidate.name,
+            url = candidate.url,
+            quality = SourceRanker.displayQuality(
+                SourceItem(
+                    name = candidate.name,
+                    url = candidate.url,
+                    quality = quality.label.ifBlank { "可播放" },
+                    playable = true,
+                    width = quality.width,
+                    height = quality.height
+                )
+            ).ifBlank { "可播放" },
+            playable = true,
+            streamUrl = stream,
+            width = quality.width,
+            height = quality.height,
+            bandwidth = quality.bandwidth,
+            original = candidate.original,
+            measured = quality.measured
+        )
+    }
+
+    private fun measuredQuality(quality: QualityInfo, stream: String): QualityInfo {
+        return if (quality.height > 0 || quality.width > 0) quality else QualityParser.parse(stream, stream)
+    }
+
+    private fun playlistFor(
+        fetcher: PageLoader,
+        selectedUrl: String,
+        originalUrl: String,
+        originalPlaylist: EpisodePlaylist
+    ): EpisodePlaylist {
+        if (EpisodePlaylist.sameUrl(selectedUrl, originalUrl)) {
+            return originalPlaylist.withCurrent(selectedUrl)
+        }
+        return when (val fetched = fetcher.fetch(selectedUrl)) {
+            is FetchResult.Ok -> playlistForPage(selectedUrl, fetched.body).withCurrent(selectedUrl)
+            else -> originalPlaylist
+        }
+    }
+
+    private fun playlistForPage(pageUrl: String, html: String): EpisodePlaylist {
+        return EpisodeExtractor.extract(html, pageUrl)
+    }
+
+    private fun capCandidates(discovered: List<DiscoveredSource>): List<DiscoveredSource> {
+        if (discovered.size <= MAX_PROBE) return discovered
+        val original = discovered.filter { it.original }
+        val others = discovered.filterNot { it.original }
+        return (original + others).take(MAX_PROBE)
+    }
+
+    private fun unplayable(
+        candidate: DiscoveredSource,
+        @Suppress("UNUSED_PARAMETER") detail: String,
+        streamUrl: String = ""
+    ): SourceItem {
+        return SourceItem(
+            name = candidate.name,
+            url = candidate.url,
+            quality = "不可用",
+            playable = false,
+            streamUrl = streamUrl,
+            original = candidate.original
+        )
+    }
+
+    companion object {
+        const val MAX_PROBE = 6
+        const val MAX_CONCURRENT_PROBES = 3
+
+        fun seriesMeta(pageUrl: String, title: String?, playlist: EpisodePlaylist): SeriesMeta {
+            val current = playlist.episodes.firstOrNull { it.current }
+                ?: playlist.episodes.getOrNull(playlist.currentEpisodeIndex)
+            val seriesTitle = title?.trim().orEmpty()
+            val episodeLabel = current?.title?.trim().orEmpty()
+            val key = SeriesKeys.cmsKey(pageUrl) ?: SeriesKeys.infer(pageUrl)
+            return SeriesMeta(key, seriesTitle, episodeLabel)
+        }
+    }
+}
