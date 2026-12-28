@@ -19,6 +19,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -123,7 +124,9 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         errorSubtitle = findViewById(R.id.errorSubtitle)
         playerToast = findViewById(R.id.playerToast)
 
-        hudProgress.isEnabled = false
+        hudProgress.isEnabled = true
+        hudProgress.isFocusable = true
+        hudProgress.setOnTouchListener { _, _ -> true }
         sizeDrawers()
 
         episodeAdapter = EpisodeAdapter { episode ->
@@ -340,7 +343,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (hud.visibility != View.VISIBLE) {
-                        showHud()
+                        revealHudOnSeekBar()
                     } else if (!focusedPill) {
                         focusHudControls()
                     }
@@ -348,17 +351,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     if (hud.visibility != View.VISIBLE) {
-                        showHud()
+                        revealHudOnSeekBar()
                     } else if (focusedPill) {
-                        playerView.requestFocus()
-                    } else {
-                        focusHudControls()
+                        hudProgress.requestFocus()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
-                    showHud()
-                    focusHudControls()
+                    revealHudOnSeekBar()
                     return true
                 }
             }
@@ -393,8 +393,17 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             .setDefaultRequestProperties(headers)
 
         val trackSelector = DefaultTrackSelector(this)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                8_000,
+                24_000,
+                1_100,
+                2_000
+            )
+            .build()
         val exo = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
         player = exo
@@ -521,8 +530,15 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         }
     }
 
+    private fun revealHudOnSeekBar() {
+        showHud()
+        hudProgress.requestFocus()
+    }
+
     private fun refreshEpisodeUi(snapshot: StatusSnapshot) {
         episodeButton.visibility = if (snapshot.episodes.size > 1) View.VISIBLE else View.GONE
+        sourceButton.nextFocusLeftId = if (snapshot.episodes.size > 1) R.id.episodeButton else R.id.sourceButton
+        hudProgress.nextFocusDownId = if (snapshot.episodes.size > 1) R.id.episodeButton else R.id.sourceButton
         episodeAdapter.submit(snapshot.episodes)
         sourceAdapter.submit(snapshot.sources)
         refreshQualityHud(snapshot)

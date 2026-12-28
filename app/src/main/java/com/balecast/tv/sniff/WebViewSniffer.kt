@@ -243,7 +243,7 @@ class WebViewSniffer(
             }
         }
         main.removeCallbacks(domProbe)
-        main.postDelayed(domProbe, 1200L)
+        main.postDelayed(domProbe, 600L)
     }
 
     private fun inspect(url: String, mimeType: String?, requestHeaders: Map<String, String>?) {

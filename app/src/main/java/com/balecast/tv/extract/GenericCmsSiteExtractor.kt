@@ -216,25 +216,45 @@ class GenericCmsSiteExtractor : SiteExtractor {
                     }
                 }
             }
-            futures.mapIndexed { index, future ->
-                val candidate = capped[index]
-                try {
-                    var waited = 0L
-                    while (!future.isDone && waited < 24_000L && ResolveSession.isActive(token)) {
-                        try {
-                            return@mapIndexed future.get(200, TimeUnit.MILLISECONDS)
-                        } catch (_: java.util.concurrent.TimeoutException) {
-                            waited += 200L
+            val results = arrayOfNulls<SourceItem>(capped.size)
+            var waited = 0L
+            var fast1080At = -1L
+            while (waited < PROBE_WAIT_MS && ResolveSession.isActive(token)) {
+                var pending = false
+                futures.forEachIndexed { index, future ->
+                    if (results[index] != null) return@forEachIndexed
+                    if (future.isDone) {
+                        results[index] = try {
+                            future.get()
+                        } catch (_: Exception) {
+                            unplayable(capped[index], "探测失败")
                         }
+                    } else {
+                        pending = true
                     }
-                    if (future.isDone) future.get() else {
-                        future.cancel(true)
-                        unplayable(candidate, "探测超时")
-                    }
-                } catch (_: Exception) {
-                    unplayable(candidate, "探测失败")
+                }
+                val ready = results.filterNotNull()
+                val has1080 = ready.any { item ->
+                    val tier = SourceRanker.tier(item)
+                    item.playable && (tier == SourceRanker.TIER_1080 || tier == SourceRanker.TIER_ABOVE_1080)
+                }
+                if (has1080 && fast1080At < 0L) fast1080At = waited
+                if (!pending) break
+                if (has1080 && fast1080At >= 0L && waited - fast1080At >= FAST_1080_GRACE_MS) break
+                try {
+                    Thread.sleep(80L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                waited += 80L
+            }
+            futures.forEachIndexed { index, future ->
+                if (results[index] == null) {
+                    future.cancel(true)
+                    results[index] = unplayable(capped[index], "探测超时")
                 }
             }
+            results.map { it!! }
         } finally {
             pool.shutdownNow()
         }
@@ -341,7 +361,9 @@ class GenericCmsSiteExtractor : SiteExtractor {
 
     companion object {
         const val MAX_PROBE = 6
-        const val MAX_CONCURRENT_PROBES = 3
+        const val MAX_CONCURRENT_PROBES = 4
+        const val PROBE_WAIT_MS = 8_000L
+        const val FAST_1080_GRACE_MS = 700L
 
         fun seriesMeta(pageUrl: String, title: String?, playlist: EpisodePlaylist): SeriesMeta {
             val current = playlist.episodes.firstOrNull { it.current }

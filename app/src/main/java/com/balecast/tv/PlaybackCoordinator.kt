@@ -281,18 +281,7 @@ class PlaybackCoordinator(
         val current = sources.firstOrNull { EpisodePlaylist.sameUrl(it.url, url) } ?: return false
         val currentTier = SourceRanker.tier(current)
         if (currentTier == SourceRanker.TIER_1080 || currentTier == SourceRanker.TIER_ABOVE_1080) return false
-        val untested = SourceRanker.ranked(sources).firstOrNull { source ->
-            source.playable &&
-                source.streamUrl.isNotBlank() &&
-                !source.measured &&
-                !EpisodePlaylist.sameUrl(source.url, url) &&
-                EpisodePlaylist.normalize(source.url) !in failedSources
-        }
-        if (untested != null) {
-            switchToSource(untested, "正在核验线路 ${untested.name} 的真实画质")
-            return true
-        }
-        val best = SourceRanker.selectBest(sources.filter { it.measured || it.playable })
+        val best = SourceRanker.selectBest(sources.filter { it.playable && it.streamUrl.isNotBlank() })
         if (best != null && !EpisodePlaylist.sameUrl(best.url, url) && SourceRanker.tier(best) < currentTier) {
             switchToSource(best, "已切换到更清晰的线路 ${best.name}")
             return true

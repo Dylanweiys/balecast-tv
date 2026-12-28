@@ -21,7 +21,7 @@ object PhonePage {
     main { max-width: 560px; margin: 0 auto; padding: 18px 16px 40px; }
     .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .brand { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 700; }
-    .brand img { width: 28px; height: 28px; border-radius: 8px; display: block; border: 1px solid #283244; background: #151922; }
+    .brand img { width: 28px; height: 28px; display: block; background: transparent; }
     .lang {
       appearance: none; border: 0; border-radius: 999px; background: #1c2230; color: #f4f7fb;
       padding: 8px 28px 8px 12px; font-size: 13px; background-image: linear-gradient(45deg, transparent 50%, #9ba4b5 50%), linear-gradient(135deg, #9ba4b5 50%, transparent 50%);
@@ -43,11 +43,16 @@ object PhonePage {
     #playBtn:disabled { background: #1c2230; color: #667085; }
     .err { color: #ff6b6b; margin-top: 8px; min-height: 0; font-size: 13px; }
     .err:empty { display: none; margin: 0; }
-    .playHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-    .playTitle { font-size: 18px; font-weight: 700; }
+    .playHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .playTitle {
+      flex: 1; min-width: 0; font-size: 18px; font-weight: 700;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; word-break: break-word;
+    }
     .pill {
       display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px;
       background: #1c2230; color: #3ddc97; font-size: 12px; font-weight: 700;
+      flex-shrink: 0; white-space: nowrap;
     }
     .pill i { width: 7px; height: 7px; border-radius: 50%; background: #3ddc97; display: inline-block; }
     .sectionLabel { color: #9ba4b5; font-size: 13px; margin: 4px 0 8px; }
@@ -233,7 +238,7 @@ object PhonePage {
           (progress ? '<div class="p">' + escapeHtml(progress) + "</div>" : "") +
           "</div>" +
           '<button class="histDel" data-del="' + encodeURIComponent(it.url) + '" aria-label="' + escapeHtml(t("delete")) + '">' +
-          '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm1 6h2v9h-2V9zm4 0h2v9h-2V9zM7 9h2v9H7V9zm-1 12c-1.1 0-2-.9-2-2V8h16v11c0 1.1-.9 2-2 2H6z"/></svg>' +
+          '<svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M9,2.5h6c0.4,0 0.8,0.3 0.9,0.7L16.6,5H20c0.6,0 1,0.4 1,1s-0.4,1 -1,1H4C3.4,7 3,6.6 3,6s0.4,-1 1,-1h3.4l0.7,-1.8C8.2,2.8 8.6,2.5 9,2.5zM6.2,8.5h11.6v10.3c0,1.2 -1,2.2 -2.2,2.2H8.4c-1.2,0 -2.2,-1 -2.2,-2.2V8.5zM9.3,10.4c-0.4,0 -0.7,0.3 -0.7,0.7v6.4c0,0.4 0.3,0.7 0.7,0.7s0.7,-0.3 0.7,-0.7v-6.4c0,-0.4 -0.3,-0.7 -0.7,-0.7zM14.7,10.4c-0.4,0 -0.7,0.3 -0.7,0.7v6.4c0,0.4 0.3,0.7 0.7,0.7s0.7,-0.3 0.7,-0.7v-6.4c0,-0.4 -0.3,-0.7 -0.7,-0.7z"/></svg>' +
           "</button></div>";
       }).join("");
       box.querySelectorAll(".histCard").forEach(card => {
