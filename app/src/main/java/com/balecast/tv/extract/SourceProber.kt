@@ -5,7 +5,7 @@ class SourceProber(
 ) {
     fun probe(streamUrl: String, headers: PlaybackHeaders = PlaybackHeaders()): ProbeResult {
         val referer = headers.referer.ifBlank { streamUrl }
-        return prober.probe(streamUrl, referer)
+        return prober.probeWithHeaders(streamUrl, headers.copy(referer = referer))
     }
 
     fun firstPlayable(urls: List<String>, headers: PlaybackHeaders): Pair<String, ProbeResult>? {

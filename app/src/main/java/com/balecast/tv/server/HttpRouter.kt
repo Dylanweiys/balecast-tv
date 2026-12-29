@@ -1,5 +1,6 @@
 package com.balecast.tv.server
 
+import com.balecast.tv.extract.M3u8Proxy
 import com.balecast.tv.sniff.StreamClassifier
 
 class HttpRouter(
@@ -39,6 +40,9 @@ class HttpRouter(
 
             method == "GET" && path == "/api/health" ->
                 HttpResponse.json(200, """{"ok":true,"app":"BaleCast TV"}""")
+
+            method == "GET" && path == "/proxy/m3u8" ->
+                handleM3u8Proxy(request)
 
             method == "OPTIONS" ->
                 HttpResponse(204, "text/plain; charset=utf-8", "", corsHeaders())
@@ -110,6 +114,18 @@ class HttpRouter(
         gateway.deleteHistory(url)
         val history = historyJson(gateway.history())
         return HttpResponse.json(200, """{"ok":true,${history.removePrefix("{")}""")
+    }
+
+    private fun handleM3u8Proxy(request: HttpRequest): HttpResponse {
+        val session = M3u8Proxy.resolve(request.query)
+            ?: return HttpResponse.text(400, "missing url")
+        val playlist = M3u8Proxy.render(session)
+            ?: return HttpResponse.text(502, "playlist unavailable")
+        return HttpResponse(
+            status = 200,
+            contentType = "application/vnd.apple.mpegurl",
+            body = playlist
+        )
     }
 
     private fun handleControl(request: HttpRequest, language: SupportedLanguage): HttpResponse {

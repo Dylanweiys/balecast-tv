@@ -3,13 +3,12 @@ package com.balecast.tv.extract
 import com.balecast.tv.server.HttpParser
 import com.balecast.tv.sniff.AdFilter
 import com.balecast.tv.sniff.StreamClassifier
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 
 data class ExtractedPage(
     val title: String?,
     val streamUrl: String?,
-    val source: String
+    val source: String,
+    val headers: PlaybackHeaders = PlaybackHeaders()
 )
 
 object HtmlStreamExtractor {
@@ -50,6 +49,9 @@ object HtmlStreamExtractor {
             playable(decodePlayerUrl(JsonFields.stringField(obj, "url").orEmpty(), encryptOf(obj)))
                 ?.let { return ExtractedPage(title, absolutize(it, pageUrl), "player_data") }
         }
+        PlayerConfigExtractor.extract(html, pageUrl)?.let { hit ->
+            return ExtractedPage(title ?: hit.title, hit.streamUrl, hit.source)
+        }
         iframeSrc.findAll(html).forEach { match ->
             val src = unescape(match.groupValues[1])
             nestedStreamFromUrl(src)?.let { return ExtractedPage(title, it, "iframe") }
@@ -67,6 +69,8 @@ object HtmlStreamExtractor {
             .toList()
         candidates.firstOrNull { StreamClassifier.looksLikeHls(it) }
             ?.let { return ExtractedPage(title, it, "html") }
+        candidates.firstOrNull { StreamClassifier.looksLikeDash(it) }
+            ?.let { return ExtractedPage(title, it, "html") }
         candidates.firstOrNull()
             ?.let { return ExtractedPage(title, it, "html") }
         return ExtractedPage(title, null, "none")
@@ -83,17 +87,7 @@ object HtmlStreamExtractor {
     }
 
     fun decodePlayerUrl(raw: String, encrypt: Int): String {
-        var value = unescape(raw.trim())
-        if (value.isEmpty()) return value
-        value = when (encrypt) {
-            1 -> urlDecode(value)
-            2 -> {
-                val decoded = decodeBase64(value)
-                if (decoded != null) urlDecode(decoded) else urlDecode(value)
-            }
-            else -> value
-        }
-        return unescape(value).trim()
+        return PlayerUrlDecoder.decodePlayerUrl(raw, encrypt)
     }
 
     fun nestedStreamFromUrl(url: String): String? {
@@ -123,6 +117,7 @@ object HtmlStreamExtractor {
                 ?.let { return absolutize(it, pageUrl) }
         }
         nestedStreamFromUrl(value)?.let { return absolutize(it, pageUrl) }
+        PlayerConfigExtractor.playable(value, pageUrl)?.let { return it }
         return playable(value)?.let { absolutize(it, pageUrl) }
     }
 
@@ -200,35 +195,9 @@ object HtmlStreamExtractor {
         }
     }
 
-    fun unescape(value: String): String {
-        return value
-            .replace("\\/", "/")
-            .replace("\\u002F", "/", ignoreCase = true)
-            .replace("\\u002f", "/")
-            .replace("&amp;", "&")
-    }
+    fun unescape(value: String): String = PlayerUrlDecoder.unescape(value)
 
-    private fun urlDecode(value: String): String {
-        return try {
-            URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-        } catch (_: Exception) {
-            value
-        }
-    }
-
-    private fun decodeBase64(value: String): String? {
-        val normalized = value.replace("\\s".toRegex(), "")
-        return try {
-            val bytes = try {
-                java.util.Base64.getDecoder().decode(normalized)
-            } catch (_: Throwable) {
-                java.util.Base64.getMimeDecoder().decode(normalized)
-            }
-            String(bytes, StandardCharsets.UTF_8)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun urlDecode(value: String): String = PlayerUrlDecoder.urlDecode(value)
 
     private fun decodeHtml(value: String): String {
         return unescape(value)

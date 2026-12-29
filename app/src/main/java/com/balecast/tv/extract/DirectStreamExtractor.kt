@@ -10,7 +10,10 @@ class DirectStreamExtractor : SiteExtractor {
     override fun canHandle(url: String): Boolean = StreamClassifier.isDirectStream(url)
 
     override fun extract(request: ExtractionRequest): ExtractionResult {
-        val headers = SiteHttpPolicies.playbackHeaders(request.url)
+        val headers = SiteHttpPolicies.playbackHeaders(request.url).let { policy ->
+            if (policy.referer.isNotBlank() || policy.userAgent.isNotBlank()) policy
+            else HeaderPropagator.playbackHeaders(request.url)
+        }
         val measured = SourceProber(request.prober).measure(request.url, headers)
         return ExtractionResult.Playable(
             streamUrl = request.url,

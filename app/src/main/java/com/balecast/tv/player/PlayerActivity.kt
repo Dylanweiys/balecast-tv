@@ -1,6 +1,5 @@
 package com.balecast.tv.player
 
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,7 +11,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -33,6 +31,8 @@ import com.balecast.tv.PlaybackCoordinator
 import com.balecast.tv.R
 import com.balecast.tv.ResolvedStream
 import com.balecast.tv.data.HistoryProgress
+import com.balecast.tv.extract.M3u8Proxy
+import com.balecast.tv.extract.PlaybackHeaders
 import com.balecast.tv.net.HttpClients
 import com.balecast.tv.server.PlaybackStatus
 import com.balecast.tv.server.StatusSnapshot
@@ -40,26 +40,20 @@ import com.balecast.tv.server.StatusSnapshot
 class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private lateinit var playerView: PlayerView
     private lateinit var hud: View
-    private lateinit var hudTitle: TextView
     private lateinit var hudProgress: SeekBar
-    private lateinit var hudTime: TextView
     private lateinit var pauseBadge: View
     private lateinit var bufferingSpinner: View
     private lateinit var episodeButton: View
     private lateinit var sourceButton: View
-    private lateinit var sourceButtonLabel: TextView
-    private lateinit var episodeDrawer: View
-    private lateinit var sourceDrawer: View
-    private lateinit var episodeList: RecyclerView
-    private lateinit var sourceList: RecyclerView
     private lateinit var loadingOverlay: View
     private lateinit var errorOverlay: View
     private lateinit var errorRetry: View
     private lateinit var errorSwitch: View
     private lateinit var errorSubtitle: TextView
-    private lateinit var playerToast: TextView
     private lateinit var episodeAdapter: EpisodeAdapter
     private lateinit var sourceAdapter: SourceAdapter
+    private lateinit var hudController: PlayerHudController
+    private lateinit var drawerController: PlayerDrawerController
 
     private var player: ExoPlayer? = null
     private val main = Handler(Looper.getMainLooper())
@@ -69,21 +63,10 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private var switchingEpisode = false
     private var pendingResumeMs: Long? = null
     private var resumeToastShown = false
-    private var lastHudTime: String = ""
-    private var lastHudProgress = -1
-    private var lastSourceLabel: String = ""
-    private var lastTitleLabel: String = ""
-    private var lastDrawerTrigger: View? = null
-    private var bufferingSpinnerArmed = false
 
-    private val hideHud = Runnable {
-        if (player?.isPlaying == true && !drawerOpen() && errorOverlay.visibility != View.VISIBLE) {
-            hud.visibility = View.GONE
-        }
-    }
     private val progressTick = object : Runnable {
         override fun run() {
-            updateHud()
+            hudController.updateHud()
             player?.let {
                 BaleCastApp.instance.coordinator.updateProgress(
                     it.currentPosition,
@@ -106,67 +89,72 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_player)
         hideSystemUi()
-
-        playerView = findViewById(R.id.playerView)
-        hud = findViewById(R.id.hud)
-        hudTitle = findViewById(R.id.hudTitle)
-        hudProgress = findViewById(R.id.hudProgress)
-        hudTime = findViewById(R.id.hudTime)
-        pauseBadge = findViewById(R.id.pauseBadge)
-        bufferingSpinner = findViewById(R.id.bufferingSpinner)
-        episodeButton = findViewById(R.id.episodeButton)
-        sourceButton = findViewById(R.id.sourceButton)
-        sourceButtonLabel = findViewById(R.id.sourceButtonLabel)
-        episodeDrawer = findViewById(R.id.episodeDrawer)
-        sourceDrawer = findViewById(R.id.sourceDrawer)
-        episodeList = findViewById(R.id.episodeList)
-        sourceList = findViewById(R.id.sourceList)
-        loadingOverlay = findViewById(R.id.loadingOverlay)
-        errorOverlay = findViewById(R.id.errorOverlay)
-        errorRetry = findViewById(R.id.errorRetry)
-        errorSwitch = findViewById(R.id.errorSwitch)
-        errorSubtitle = findViewById(R.id.errorSubtitle)
-        playerToast = findViewById(R.id.playerToast)
-
-        hudProgress.isEnabled = true
-        hudProgress.isFocusable = true
-        hudProgress.setOnTouchListener { _, _ -> true }
-        sizeDrawers()
+        bindViews()
+        hudController = PlayerHudController(
+            main = main,
+            hud = hud,
+            hudTitle = findViewById(R.id.hudTitle),
+            hudProgress = hudProgress,
+            hudTime = findViewById(R.id.hudTime),
+            pauseBadge = pauseBadge,
+            bufferingSpinner = bufferingSpinner,
+            episodeButton = episodeButton,
+            sourceButton = sourceButton,
+            sourceButtonLabel = findViewById(R.id.sourceButtonLabel),
+            loadingOverlay = loadingOverlay,
+            errorOverlay = errorOverlay,
+            playerToast = findViewById(R.id.playerToast),
+            playerProvider = { player },
+            drawerOpen = { drawerController.drawerOpen() }
+        )
+        hudController.bindSeekBar()
 
         episodeAdapter = EpisodeAdapter { episode ->
-            hideDrawers()
+            drawerController.hideDrawers()
             switchingEpisode = true
             saveCurrentProgress()
             showLoading()
             BaleCastApp.instance.coordinator.play(episode.url, null)
         }
-        episodeList.layoutManager = GridLayoutManager(this, 5)
-        episodeList.adapter = episodeAdapter
-        episodeList.itemAnimator = null
-
+        findViewById<RecyclerView>(R.id.episodeList).apply {
+            layoutManager = GridLayoutManager(this@PlayerActivity, 5)
+            adapter = episodeAdapter
+            itemAnimator = null
+        }
         sourceAdapter = SourceAdapter { source ->
-            hideDrawers()
+            drawerController.hideDrawers()
             switchingEpisode = true
             saveCurrentProgress()
             showLoading()
             BaleCastApp.instance.coordinator.play(source.url, null, true)
         }
-        sourceList.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        sourceList.adapter = sourceAdapter
-        sourceList.itemAnimator = null
+        findViewById<RecyclerView>(R.id.sourceList).apply {
+            layoutManager = LinearLayoutManager(this@PlayerActivity, LinearLayoutManager.HORIZONTAL, false)
+            adapter = sourceAdapter
+            itemAnimator = null
+        }
 
-        episodeButton.setOnClickListener {
-            lastDrawerTrigger = episodeButton
-            showEpisodeDrawer()
-        }
-        sourceButton.setOnClickListener {
-            lastDrawerTrigger = sourceButton
-            showSourceDrawer()
-        }
+        drawerController = PlayerDrawerController(
+            episodeButton = episodeButton,
+            sourceButton = sourceButton,
+            episodeDrawer = findViewById(R.id.episodeDrawer),
+            sourceDrawer = findViewById(R.id.sourceDrawer),
+            episodeList = findViewById(R.id.episodeList),
+            sourceList = findViewById(R.id.sourceList),
+            hudProgress = hudProgress,
+            episodeAdapter = episodeAdapter,
+            sourceAdapter = sourceAdapter,
+            hideError = { hideError() },
+            showHud = { hudController.showHud() },
+            hideHud = { hudController.hideHudNow() },
+            pageUrl = { pageUrl }
+        )
+        drawerController.sizeDrawers(resources.displayMetrics.heightPixels)
+        drawerController.bindTriggers()
         errorRetry.setOnClickListener { retryPlayback() }
         errorSwitch.setOnClickListener {
             hideError()
-            showSourceDrawer()
+            drawerController.showSourceDrawer()
         }
 
         isRunning = true
@@ -198,7 +186,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     override fun onPause() {
-        hideBufferingSpinner()
+        hudController.hideBufferingSpinner()
         saveCurrentProgress()
         super.onPause()
     }
@@ -225,6 +213,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     override fun onDestroy() {
         saveCurrentProgress()
         main.removeCallbacksAndMessages(null)
+        hudController.release()
         BaleCastApp.instance.coordinator.removeListener(this)
         releasePlayer()
         isRunning = false
@@ -246,8 +235,8 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         intent.putExtra(EXTRA_COOKIE, stream.headers.cookie)
         val switchedSource = previousPage.isNotBlank() && previousPage != pageUrl && switchingEpisode
         switchingEpisode = false
-        hideToast()
-        hideDrawers()
+        hudController.hideToast()
+        drawerController.hideDrawersWithoutFocus()
         hideError()
         showLoading()
         startPlayback()
@@ -255,7 +244,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         if (switchedSource) {
             val snapshot = BaleCastApp.instance.coordinator.status()
             val label = SourceLabels.currentPill(this, snapshot.sources, snapshot.sourceName, snapshot.resolution)
-            showToast(getString(R.string.player_switched_source, label))
+            hudController.showToast(getString(R.string.player_switched_source, label))
         }
     }
 
@@ -289,8 +278,8 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 saveCurrentProgress()
             }
         }
-        updatePauseUi()
-        showHud()
+        hudController.updatePauseUi()
+        hudController.showHud()
     }
 
     override fun onStopPlayback() {
@@ -298,86 +287,80 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && errorOverlay.visibility == View.VISIBLE) {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+        val layer = when {
+            errorOverlay.visibility == View.VISIBLE -> PlayerInputLayer.ERROR
+            drawerController.drawerOpen() -> PlayerInputLayer.DRAWER
+            loadingOverlay.visibility == View.VISIBLE -> PlayerInputLayer.LOADING
+            else -> PlayerInputLayer.PLAYBACK
+        }
+        val result = PlayerInputHandler.route(
+            keyCode = event.keyCode,
+            actionDown = event.action == KeyEvent.ACTION_DOWN,
+            context = PlayerInputContext(
+                layer = layer,
+                hudVisible = hudController.hudVisible(),
+                focusedPill = episodeButton.isFocused || sourceButton.isFocused
+            )
+        )
+        return when (result) {
+            PlayerInputResult.Finish -> {
                 finishCleanly()
-                return true
+                true
             }
-            return super.dispatchKeyEvent(event)
-        }
-        if (event.action == KeyEvent.ACTION_DOWN && drawerOpen()) {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-                hideDrawers()
-                return true
+            PlayerInputResult.HideDrawers -> {
+                drawerController.hideDrawers()
+                true
             }
-            return super.dispatchKeyEvent(event)
-        }
-        if (event.action == KeyEvent.ACTION_DOWN && loadingOverlay.visibility == View.VISIBLE) {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-                finishCleanly()
-                return true
+            PlayerInputResult.PlayPause -> {
+                onControl("playpause")
+                true
             }
-            return true
-        }
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val focusedPill = episodeButton.isFocused || sourceButton.isFocused
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                KeyEvent.KEYCODE_BUTTON_A -> {
-                    if (focusedPill) return super.dispatchKeyEvent(event)
-                    onControl("playpause")
-                    return true
-                }
-                KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                    onControl("play")
-                    return true
-                }
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                    onControl("pause")
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                    if (focusedPill) return super.dispatchKeyEvent(event)
-                    onControl("seek_back")
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT,
-                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                    if (focusedPill) return super.dispatchKeyEvent(event)
-                    onControl("seek_forward")
-                    return true
-                }
-                KeyEvent.KEYCODE_BACK,
-                KeyEvent.KEYCODE_MEDIA_STOP -> {
-                    finishCleanly()
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (hud.visibility != View.VISIBLE) {
-                        revealHudOnSeekBar()
-                    } else if (!focusedPill) {
-                        focusHudControls()
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (hud.visibility != View.VISIBLE) {
-                        revealHudOnSeekBar()
-                    } else if (focusedPill) {
-                        hudProgress.requestFocus()
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_MENU -> {
-                    revealHudOnSeekBar()
-                    return true
-                }
+            PlayerInputResult.Play -> {
+                onControl("play")
+                true
             }
+            PlayerInputResult.Pause -> {
+                onControl("pause")
+                true
+            }
+            PlayerInputResult.SeekBack -> {
+                onControl("seek_back")
+                true
+            }
+            PlayerInputResult.SeekForward -> {
+                onControl("seek_forward")
+                true
+            }
+            PlayerInputResult.RevealHudOnSeekBar -> {
+                hudController.revealHudOnSeekBar()
+                true
+            }
+            PlayerInputResult.FocusHudControls -> {
+                hudController.focusHudControls()
+                true
+            }
+            PlayerInputResult.FocusSeekBar -> {
+                hudProgress.requestFocus()
+                true
+            }
+            PlayerInputResult.Consume -> true
+            PlayerInputResult.Super -> super.dispatchKeyEvent(event)
         }
-        return super.dispatchKeyEvent(event)
+    }
+
+    private fun bindViews() {
+        playerView = findViewById(R.id.playerView)
+        hud = findViewById(R.id.hud)
+        hudProgress = findViewById(R.id.hudProgress)
+        pauseBadge = findViewById(R.id.pauseBadge)
+        bufferingSpinner = findViewById(R.id.bufferingSpinner)
+        episodeButton = findViewById(R.id.episodeButton)
+        sourceButton = findViewById(R.id.sourceButton)
+        loadingOverlay = findViewById(R.id.loadingOverlay)
+        errorOverlay = findViewById(R.id.errorOverlay)
+        errorRetry = findViewById(R.id.errorRetry)
+        errorSwitch = findViewById(R.id.errorSwitch)
+        errorSubtitle = findViewById(R.id.errorSubtitle)
     }
 
     private fun bindFromIntent() {
@@ -408,12 +391,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
         val trackSelector = DefaultTrackSelector(this)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                8_000,
-                24_000,
-                1_100,
-                2_000
-            )
+            .setBufferDurationsMs(8_000, 24_000, 1_100, 2_000)
             .build()
         val exo = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
@@ -425,7 +403,16 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         val resumeMs = BaleCastApp.instance.coordinator.resumePosition(pageUrl, streamUrl)
         pendingResumeMs = resumeMs
         resumeToastShown = false
-        val mediaItem = MediaItem.fromUri(Uri.parse(streamUrl))
+        val playbackUrl = M3u8Proxy.playbackUrl(
+            streamUrl,
+            PlaybackHeaders(
+                referer = referer.orEmpty(),
+                origin = origin.orEmpty(),
+                userAgent = ua,
+                cookie = cookie.orEmpty()
+            )
+        )
+        val mediaItem = PlayerMediaItems.fromStream(playbackUrl)
         if (resumeMs != null) {
             exo.setMediaItem(mediaItem, resumeMs)
         } else {
@@ -453,18 +440,17 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) saveCurrentProgress()
-                updatePauseUi()
+                hudController.updatePauseUi()
                 if (isPlaying) {
-                    showHud()
+                    hudController.showHud()
                 } else {
-                    hud.visibility = View.VISIBLE
-                    main.removeCallbacks(hideHud)
+                    hudController.keepHudVisible()
                 }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 BaleCastApp.instance.coordinator.updateResolution(videoSize.width, videoSize.height)
-                refreshQualityHud(BaleCastApp.instance.coordinator.status())
+                hudController.refreshQualityHud(BaleCastApp.instance.coordinator.status(), this@PlayerActivity)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -472,8 +458,8 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                updatePauseUi()
-                updateBufferingUi()
+                hudController.updatePauseUi()
+                hudController.updateBufferingUi()
                 if (playbackState == Player.STATE_READY) {
                     prefer1080OrHighest(exo)
                     BaleCastApp.instance.coordinator.markPlaybackStarted()
@@ -485,7 +471,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                     val coordinator = BaleCastApp.instance.coordinator
                     if (coordinator.hasNextEpisode()) {
                         switchingEpisode = true
-                        showToast(getString(R.string.player_next_episode))
+                        hudController.showToast(getString(R.string.player_next_episode))
                         coordinator.playNextEpisode()
                     } else {
                         coordinator.onPlaybackEnded()
@@ -496,10 +482,10 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         })
         bindTitle()
         refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
-        refreshQualityHud(BaleCastApp.instance.coordinator.status())
-        showHud()
-        updatePauseUi()
-        updateBufferingUi()
+        hudController.refreshQualityHud(BaleCastApp.instance.coordinator.status(), this)
+        hudController.showHud()
+        hudController.updatePauseUi()
+        hudController.updateBufferingUi()
         main.removeCallbacks(progressTick)
         main.removeCallbacks(saveTick)
         main.post(progressTick)
@@ -514,8 +500,8 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         if (exo != null && exo.currentPosition + 1_500L < resumeMs) {
             exo.seekTo(resumeMs)
         }
-        showToast(getString(R.string.player_resume, HistoryProgress.formatTime(resumeMs)))
-        showHud()
+        hudController.showToast(getString(R.string.player_resume, HistoryProgress.formatTime(resumeMs)))
+        hudController.showHud()
     }
 
     private fun saveCurrentProgress() {
@@ -525,72 +511,19 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         BaleCastApp.instance.coordinator.saveProgress(pageUrl, streamUrl, positionMs, durationMs)
     }
 
-    private fun updateHud() {
-        val exo = player ?: return
-        val duration = exo.duration
-        val position = exo.currentPosition.coerceAtLeast(0L)
-        val progress = if (duration > 0) ((position * 1000L) / duration).toInt().coerceIn(0, 1000) else 0
-        val time = if (duration > 0) {
-            "${HistoryProgress.formatTime(position)} / ${HistoryProgress.formatTime(duration)}"
-        } else {
-            HistoryProgress.formatTime(position)
-        }
-        if (progress != lastHudProgress) {
-            hudProgress.progress = progress
-            lastHudProgress = progress
-        }
-        if (time != lastHudTime) {
-            hudTime.text = time
-            lastHudTime = time
-        }
-    }
-
-    private fun showHud() {
-        hud.visibility = View.VISIBLE
-        main.removeCallbacks(hideHud)
-        if (player?.isPlaying == true) {
-            main.postDelayed(hideHud, 4000L)
-        }
-    }
-
-    private fun revealHudOnSeekBar() {
-        showHud()
-        hudProgress.requestFocus()
-    }
-
     private fun refreshEpisodeUi(snapshot: StatusSnapshot) {
         episodeButton.visibility = if (snapshot.episodes.size > 1) View.VISIBLE else View.GONE
         sourceButton.nextFocusLeftId = if (snapshot.episodes.size > 1) R.id.episodeButton else R.id.sourceButton
         hudProgress.nextFocusDownId = if (snapshot.episodes.size > 1) R.id.episodeButton else R.id.sourceButton
         episodeAdapter.submit(snapshot.episodes)
         sourceAdapter.submit(snapshot.sources)
-        refreshQualityHud(snapshot)
+        hudController.refreshQualityHud(snapshot, this)
         bindTitle(snapshot)
-        if (episodeDrawer.visibility == View.VISIBLE) {
-            episodeAdapter.notifyDataSetChanged()
-        }
-        if (sourceDrawer.visibility == View.VISIBLE) {
-            sourceAdapter.notifyDataSetChanged()
-        }
-    }
-
-    private fun refreshQualityHud(snapshot: StatusSnapshot) {
-        val label = SourceLabels.currentPill(this, snapshot.sources, snapshot.sourceName, snapshot.resolution)
-        if (label != lastSourceLabel) {
-            sourceButtonLabel.text = label
-            lastSourceLabel = label
-        }
-        sourceButton.visibility = View.VISIBLE
+        drawerController.refreshIfOpen()
     }
 
     private fun bindTitle(snapshot: StatusSnapshot = BaleCastApp.instance.coordinator.status()) {
-        val episode = snapshot.episodes.firstOrNull { it.current }?.title.orEmpty()
-        val base = titleText.ifBlank { snapshot.title }.ifBlank { getString(R.string.player_now_playing) }
-        val label = if (episode.isNotBlank() && !base.contains(episode)) "$base · $episode" else base
-        if (label != lastTitleLabel) {
-            hudTitle.text = label
-            lastTitleLabel = label
-        }
+        hudController.bindTitle(titleText, snapshot, getString(R.string.player_now_playing))
     }
 
     private fun prefer1080OrHighest(exo: ExoPlayer) {
@@ -628,102 +561,20 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
             .build()
     }
 
-    private fun showEpisodeDrawer() {
-        val snapshot = BaleCastApp.instance.coordinator.status()
-        if (snapshot.episodes.size <= 1) return
-        lastDrawerTrigger = episodeButton
-        hideError()
-        episodeAdapter.submit(snapshot.episodes)
-        episodeDrawer.visibility = View.VISIBLE
-        sourceDrawer.visibility = View.GONE
-        hud.visibility = View.GONE
-        val index = snapshot.currentEpisodeIndex.coerceAtLeast(0)
-        episodeList.scrollToPosition(index)
-        episodeList.post {
-            episodeList.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
-                ?: episodeList.requestFocus()
-        }
-    }
-
-    private fun showSourceDrawer() {
-        val snapshot = BaleCastApp.instance.coordinator.status()
-        val sources = snapshot.sources.ifEmpty {
-            listOf(
-                com.balecast.tv.server.SourceItem(
-                    name = snapshot.sourceName,
-                    url = pageUrl.ifBlank { snapshot.url },
-                    quality = snapshot.resolution,
-                    playable = true,
-                    current = true
-                )
-            )
-        }
-        lastDrawerTrigger = sourceButton
-        hideError()
-        sourceAdapter.submit(sources)
-        sourceDrawer.visibility = View.VISIBLE
-        episodeDrawer.visibility = View.GONE
-        hud.visibility = View.GONE
-        val sourceIndex = sourceAdapter.currentIndex()
-        sourceList.scrollToPosition(sourceIndex)
-        sourceList.post {
-            sourceList.findViewHolderForAdapterPosition(sourceIndex)?.itemView?.requestFocus()
-                ?: sourceList.requestFocus()
-        }
-    }
-
-    private fun hideDrawers() {
-        episodeDrawer.visibility = View.GONE
-        sourceDrawer.visibility = View.GONE
-        showHud()
-        val trigger = lastDrawerTrigger
-        if (trigger != null && trigger.visibility == View.VISIBLE) {
-            trigger.post { trigger.requestFocus() }
-        } else {
-            hudProgress.post { hudProgress.requestFocus() }
-        }
-    }
-
-    private fun drawerOpen(): Boolean {
-        return episodeDrawer.visibility == View.VISIBLE || sourceDrawer.visibility == View.VISIBLE
-    }
-
-    private fun focusHudControls() {
-        showHud()
-        if (episodeButton.visibility == View.VISIBLE) {
-            episodeButton.requestFocus()
-        } else {
-            sourceButton.requestFocus()
-        }
-    }
-
-    private fun showToast(message: String) {
-        playerToast.text = message
-        playerToast.visibility = View.VISIBLE
-        main.removeCallbacks(hideToastRunnable)
-        main.postDelayed(hideToastRunnable, 2200L)
-    }
-
-    private val hideToastRunnable = Runnable { hideToast() }
-
-    private fun hideToast() {
-        playerToast.visibility = View.GONE
-    }
-
     private fun showLoading() {
         loadingOverlay.visibility = View.VISIBLE
-        hideBufferingSpinner()
-        updatePauseUi()
+        hudController.hideBufferingSpinner()
+        hudController.updatePauseUi()
     }
 
     private fun hideLoading() {
         loadingOverlay.visibility = View.GONE
-        updateBufferingUi()
+        hudController.updateBufferingUi()
     }
 
     private fun showError() {
         hideLoading()
-        hideDrawers()
+        drawerController.hideDrawersWithoutFocus()
         val sources = BaleCastApp.instance.coordinator.status().sources
         val canSwitch = sources.size > 1
         errorSubtitle.setText(
@@ -731,9 +582,9 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         )
         errorSwitch.visibility = if (canSwitch) View.VISIBLE else View.GONE
         errorOverlay.visibility = View.VISIBLE
-        hud.visibility = View.GONE
-        pauseBadge.visibility = View.GONE
-        hideBufferingSpinner()
+        hudController.hideHudNow()
+        hudController.hidePauseBadge()
+        hudController.hideBufferingSpinner()
         errorRetry.requestFocus()
     }
 
@@ -752,64 +603,6 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         BaleCastApp.instance.coordinator.play(url, null)
     }
 
-    private fun updatePauseUi() {
-        val exo = player
-        val paused = exo != null && PlayerPausePolicy.shouldShowPauseBadge(
-            playWhenReady = exo.playWhenReady,
-            buffering = exo.playbackState == Player.STATE_BUFFERING,
-            loading = loadingOverlay.visibility == View.VISIBLE,
-            error = errorOverlay.visibility == View.VISIBLE
-        )
-        pauseBadge.visibility = if (paused) View.VISIBLE else View.GONE
-        if (paused) {
-            hud.visibility = View.VISIBLE
-            main.removeCallbacks(hideHud)
-        }
-        updateBufferingUi()
-    }
-
-    private val showBufferingSpinner = Runnable {
-        val exo = player
-        val show = exo != null && PlayerPausePolicy.shouldShowBufferingSpinner(
-            buffering = exo.playbackState == Player.STATE_BUFFERING,
-            loading = loadingOverlay.visibility == View.VISIBLE,
-            error = errorOverlay.visibility == View.VISIBLE,
-            delayElapsed = true
-        )
-        bufferingSpinner.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) bufferingSpinnerArmed = false
-        if (show) pauseBadge.visibility = View.GONE
-    }
-
-    private fun updateBufferingUi() {
-        val exo = player
-        val arm = exo != null && PlayerPausePolicy.shouldArmBufferingSpinner(
-            buffering = exo.playbackState == Player.STATE_BUFFERING,
-            loading = loadingOverlay.visibility == View.VISIBLE,
-            error = errorOverlay.visibility == View.VISIBLE
-        )
-        if (!arm) {
-            hideBufferingSpinner()
-            return
-        }
-        if (bufferingSpinner.visibility == View.VISIBLE) {
-            pauseBadge.visibility = View.GONE
-            return
-        }
-        if (!bufferingSpinnerArmed) {
-            bufferingSpinnerArmed = true
-            main.postDelayed(showBufferingSpinner, PlayerPausePolicy.BUFFERING_SPINNER_DELAY_MS)
-        }
-    }
-
-    private fun hideBufferingSpinner() {
-        main.removeCallbacks(showBufferingSpinner)
-        bufferingSpinnerArmed = false
-        if (::bufferingSpinner.isInitialized) {
-            bufferingSpinner.visibility = View.GONE
-        }
-    }
-
     private fun finishCleanly() {
         saveCurrentProgress()
         releasePlayer()
@@ -820,7 +613,7 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun releasePlayer() {
         main.removeCallbacks(progressTick)
         main.removeCallbacks(saveTick)
-        hideBufferingSpinner()
+        hudController.hideBufferingSpinner()
         playerView.player = null
         player?.release()
         player = null
@@ -835,16 +628,6 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             )
-    }
-
-    private fun sizeDrawers() {
-        val height = resources.displayMetrics.heightPixels
-        episodeDrawer.layoutParams = episodeDrawer.layoutParams.apply {
-            this.height = (height * 0.27f).toInt().coerceAtLeast(180)
-        }
-        sourceDrawer.layoutParams = sourceDrawer.layoutParams.apply {
-            this.height = (height * 0.22f).toInt().coerceAtLeast(120)
-        }
     }
 
     companion object {

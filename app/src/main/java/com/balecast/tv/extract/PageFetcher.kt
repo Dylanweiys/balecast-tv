@@ -13,27 +13,41 @@ import java.nio.charset.Charset
 import javax.net.ssl.SSLException
 
 sealed class FetchResult {
-    data class Ok(val finalUrl: String, val body: String, val code: Int) : FetchResult()
+    data class Ok(
+        val finalUrl: String,
+        val body: String,
+        val code: Int,
+        val setCookies: List<String> = emptyList(),
+        val cookie: String = ""
+    ) : FetchResult()
     data class HttpError(val code: Int, val message: String) : FetchResult()
     data class NetworkError(val message: String) : FetchResult()
 }
 
 interface PageLoader {
     fun fetch(url: String): FetchResult
+
+    fun fetch(url: String, context: FetchContext): FetchResult = fetch(url)
 }
 
 class PageFetcher(
     client: OkHttpClient? = null
 ) : PageLoader {
     private val client: OkHttpClient by lazy { client ?: HttpClients.html() }
-    override fun fetch(url: String): FetchResult {
+
+    override fun fetch(url: String): FetchResult = fetch(url, FetchContext())
+
+    override fun fetch(url: String, context: FetchContext): FetchResult {
         val builder = Request.Builder()
             .url(url)
             .get()
-            .header("User-Agent", HttpClients.CHROME_MOBILE_UA)
+            .header("User-Agent", context.userAgent.ifBlank { HttpClients.CHROME_MOBILE_UA })
             .header("Accept", acceptFor())
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            .header("Referer", refererFor(url))
+            .header("Referer", context.referer.ifBlank { refererFor(url) })
+        if (context.cookie.isNotBlank()) builder.header("Cookie", context.cookie)
+        val origin = HeaderPropagator.originOf(context.referer.ifBlank { url })
+        if (origin.isNotBlank()) builder.header("Origin", origin)
         com.balecast.tv.net.SiteHttpPolicies.apply(builder, url)
         val request = builder.build()
         return try {
@@ -43,13 +57,15 @@ class PageFetcher(
                     ConscryptSupport.TAG,
                     "Stage1 HTTP $code ${response.request.url} ${TlsLog.handshakeSummary(response.handshake)}"
                 )
+                val setCookies = response.headers("Set-Cookie")
+                val cookie = HeaderPropagator.mergeCookies(context.cookie, setCookies)
                 val body = response.body?.byteStream()?.use { input ->
                     readLimited(input, charsetOf(response.header("Content-Type")))
                 }.orEmpty()
                 if (!response.isSuccessful) {
                     FetchResult.HttpError(code, "HTTP $code")
                 } else {
-                    FetchResult.Ok(response.request.url.toString(), body, code)
+                    FetchResult.Ok(response.request.url.toString(), body, code, setCookies, cookie)
                 }
             }
         } catch (e: SocketTimeoutException) {
