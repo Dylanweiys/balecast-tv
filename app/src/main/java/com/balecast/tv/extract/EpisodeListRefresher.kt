@@ -31,6 +31,8 @@ class HttpEpisodeListRefresher(
         if (fetched !is FetchResult.Ok) return EpisodePlaylist()
         val onclick = OnclickEpisodeExtractor.extract(fetched.body, fetchUrl, pageUrl)
         if (onclick.episodes.size > 1) return onclick.withCurrent(pageUrl)
+        val ajax = AjaxEpisodeExtractor.extract(fetched.body, pageUrl, fetchUrl)
+        if (ajax.episodes.size > 1) return ajax
         return EpisodeExtractor.extract(fetched.body, fetchUrl).withCurrent(pageUrl)
     }
 

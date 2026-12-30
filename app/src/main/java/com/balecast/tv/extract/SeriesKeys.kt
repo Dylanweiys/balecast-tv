@@ -21,7 +21,7 @@ object SeriesKeys {
         bilibiliKey(url)?.let { return it }
         olevodKey(url)?.let { return it }
         cmsKey(url)?.let { return it }
-        val normalized = normalizeUrl(url)
+        val normalized = normalizeUrl(AjaxEpisodeExtractor.stripEpisodeQuery(url))
         return if (normalized.isBlank()) "" else "url:$normalized"
     }
 

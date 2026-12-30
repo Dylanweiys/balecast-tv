@@ -245,6 +245,9 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
                         found.quality
                     )
                 }
+                if (found.playlist.episodes.size > 1) {
+                    BaleCastApp.instance.coordinator.applyPlaylist(found.playlist, req.pageUrl)
+                }
                 BaleCastApp.instance.coordinator.onStreamFound(req, found.candidate, found.cookie)
             },
             onFailed = { reason ->
