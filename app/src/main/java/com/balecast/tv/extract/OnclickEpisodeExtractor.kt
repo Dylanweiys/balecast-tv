@@ -36,6 +36,16 @@ object OnclickEpisodeExtractor {
         """<script\b[^>]*>(.*?)</script>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
+    private val htmlTag = Regex("<[^>]+>")
+    private val whitespace = Regex("\\s+")
+    private val concatOpen = Regex(
+        """(?:open|fetch)\s*\(\s*(?:['"]GET['"]\s*,\s*)?['"]([^'"]+)['"]\s*\+\s*[A-Za-z_$][\w$]*""",
+        RegexOption.IGNORE_CASE
+    )
+    private val concatPlain = Regex("""['"]([^'"]+)['"]\s*\+\s*[A-Za-z_$][\w$]*""")
+    private val templatePrefixRegex = Regex("""`([^`$]*)\$\{[A-Za-z_$][\w$]*\}[^`]*`""")
+    private val functionStart = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+    private val topLevelCall = java.util.concurrent.ConcurrentHashMap<String, Regex>()
 
     fun slugOf(url: String): String {
         val hash = url.substringAfter('#', missingDelimiterValue = "")
@@ -132,11 +142,12 @@ object OnclickEpisodeExtractor {
         val scripts = scriptBlock.findAll(html).joinToString("\n") { it.groupValues[1] }
         val source = scripts.ifBlank { html }
         val withoutFunctions = stripFunctionBodies(source, functionName)
-        val call = Regex(
-            """(?:^|[^\w$])${Regex.escape(functionName)}\s*\(\s*['"]([^'"]+)['"]""",
-            RegexOption.MULTILINE
-        )
-        call.findAll(withoutFunctions).forEach { match ->
+        topLevelCall.getOrPut(functionName) {
+            Regex(
+                """(?:^|[^\w$])${Regex.escape(functionName)}\s*\(\s*['"]([^'"]+)['"]""",
+                RegexOption.MULTILINE
+            )
+        }.findAll(withoutFunctions).forEach { match ->
             val slug = match.groupValues[1]
             if (episodes.any { it.slug == slug }) return slug
         }
@@ -151,10 +162,7 @@ object OnclickEpisodeExtractor {
     }
 
     private fun concatPrefix(body: String): String? {
-        val patterns = listOf(
-            Regex("""(?:open|fetch)\s*\(\s*(?:['"]GET['"]\s*,\s*)?['"]([^'"]+)['"]\s*\+\s*[A-Za-z_$][\w$]*""", RegexOption.IGNORE_CASE),
-            Regex("""['"]([^'"]+)['"]\s*\+\s*[A-Za-z_$][\w$]*""")
-        )
+        val patterns = listOf(concatOpen, concatPlain)
         patterns.forEach { regex ->
             regex.find(body)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
         }
@@ -162,19 +170,19 @@ object OnclickEpisodeExtractor {
     }
 
     private fun templatePrefix(body: String): String? {
-        val match = Regex("""`([^`$]*)\$\{[A-Za-z_$][\w$]*\}[^`]*`""").find(body) ?: return null
+        val match = templatePrefixRegex.find(body) ?: return null
         return match.groupValues[1].takeIf { it.isNotBlank() }
     }
 
     private fun functionBody(html: String, functionName: String): String? {
-        val start = Regex("""function\s+${Regex.escape(functionName)}\s*\(""").find(html) ?: return null
+        val start = functionPattern(functionName).find(html) ?: return null
         val brace = html.indexOf('{', start.range.last)
         if (brace < 0) return null
         return sliceBalanced(html, brace)
     }
 
     private fun stripFunctionBodies(source: String, functionName: String): String {
-        val start = Regex("""function\s+${Regex.escape(functionName)}\s*\(""").find(source) ?: return source
+        val start = functionPattern(functionName).find(source) ?: return source
         val brace = source.indexOf('{', start.range.last)
         if (brace < 0) return source
         val body = sliceBalanced(source, brace) ?: return source
@@ -214,10 +222,16 @@ object OnclickEpisodeExtractor {
     }
 
     private fun cleanLabel(raw: String): String {
-        return raw.replace(Regex("<[^>]+>"), " ")
+        return raw.replace(htmlTag, " ")
             .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
             .trim()
+    }
+
+    private fun functionPattern(functionName: String): Regex {
+        return functionStart.getOrPut(functionName) {
+            Regex("""function\s+${Regex.escape(functionName)}\s*\(""")
+        }
     }
 
     private fun slugFromPairs(raw: String): String? {

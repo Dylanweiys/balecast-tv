@@ -41,6 +41,7 @@ object PlayerConfigExtractor {
     )
     private val jsonKeys = listOf("url", "m3u8", "mpd", "file", "src", "source", "playUrl", "play_url", "videoUrl")
     private val excludedJsonKeys = setOf("next_url", "url_next", "link_next")
+    private val playerObjectAssign = java.util.concurrent.ConcurrentHashMap<String, Regex>()
 
     fun extract(html: String, pageUrl: String = ""): PlayerConfigHit? {
         macCms(html, pageUrl)?.let { return it }
@@ -100,11 +101,12 @@ object PlayerConfigExtractor {
     }
 
     private fun extractPlayerObject(html: String, name: String): String? {
-        val assign = Regex(
-            """(?:var|let|const)?\s*$name\s*=\s*\{""",
-            RegexOption.IGNORE_CASE
-        )
-        assign.findAll(html).forEach { match ->
+        playerObjectAssign.getOrPut(name) {
+            Regex(
+                """(?:var|let|const)?\s*$name\s*=\s*\{""",
+                RegexOption.IGNORE_CASE
+            )
+        }.findAll(html).forEach { match ->
             val start = html.indexOf('{', match.range.first)
             if (start < 0) return@forEach
             sliceObject(html, start)?.let { return it }

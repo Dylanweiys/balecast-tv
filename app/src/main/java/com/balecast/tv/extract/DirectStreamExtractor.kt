@@ -14,7 +14,7 @@ class DirectStreamExtractor : SiteExtractor {
             if (policy.referer.isNotBlank() || policy.userAgent.isNotBlank()) policy
             else HeaderPropagator.playbackHeaders(request.url)
         }
-        val measured = SourceProber(request.prober).measure(request.url, headers)
+        val measured = SourceProber(userDirectProber(request.prober)).measure(request.url, headers)
         return ExtractionResult.Playable(
             streamUrl = request.url,
             title = null,
@@ -25,5 +25,22 @@ class DirectStreamExtractor : SiteExtractor {
             headers = headers,
             seriesKey = SeriesKeys.infer(request.url)
         )
+    }
+
+    private fun userDirectProber(prober: StreamProber): StreamProber {
+        if (prober !is StreamProbe) return prober
+        return object : StreamProber, HeaderAwareStreamProber {
+            override fun probe(streamUrl: String, referer: String): ProbeResult {
+                return prober.probeHeaders(
+                    streamUrl,
+                    PlaybackHeaders(referer = referer),
+                    rejectTinyProgressive = false
+                )
+            }
+
+            override fun probeHeaders(streamUrl: String, headers: PlaybackHeaders): ProbeResult {
+                return prober.probeHeaders(streamUrl, headers, rejectTinyProgressive = false)
+            }
+        }
     }
 }

@@ -283,13 +283,8 @@ class WebViewSniffer(
                 }
                 val headers = pageHeaders(urls.first())
                 urls.forEach { inspect(it, mimeType = null, requestHeaders = emptyMap()) }
-                main.post {
-                    try {
-                        if (!running) return@post
-                        handle(engine.onBatch(urls, System.currentTimeMillis(), headers))
-                    } catch (_: Throwable) {
-                    }
-                }
+                if (!running) return
+                dispatch(engine.onBatch(urls, System.currentTimeMillis(), headers))
             } catch (_: Throwable) {
             }
         }
@@ -392,7 +387,11 @@ class WebViewSniffer(
             inspect(nested, mimeType, headersMap)
         }
         val headers = pageHeaders(safeUrl, headersMap)
-        val decision = engine.onResource(safeUrl, mimeType, System.currentTimeMillis(), headers)
+        dispatch(engine.onResource(safeUrl, mimeType, System.currentTimeMillis(), headers))
+    }
+
+    private fun dispatch(decision: SnifferDecision) {
+        if (decision is SnifferDecision.Continue || decision is SnifferDecision.Ignored) return
         main.post {
             try {
                 handle(decision)

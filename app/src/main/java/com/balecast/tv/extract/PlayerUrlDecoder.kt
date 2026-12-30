@@ -4,6 +4,8 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 object PlayerUrlDecoder {
+    private val whitespace = Regex("\\s")
+
     fun unescape(value: String): String {
         return value
             .replace("\\/", "/")
@@ -43,7 +45,7 @@ object PlayerUrlDecoder {
     }
 
     fun decodeBase64(value: String): String? {
-        val normalized = value.replace("\\s".toRegex(), "")
+        val normalized = value.replace(whitespace, "")
         return try {
             val bytes = try {
                 java.util.Base64.getDecoder().decode(normalized)

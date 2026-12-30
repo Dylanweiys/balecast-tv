@@ -46,4 +46,33 @@ class StreamClassifierTest {
         assertFalse(StreamClassifier.isHttpUrl("javascript:alert(1)"))
         assertFalse(StreamClassifier.isHttpUrl("intent://scan"))
     }
+
+    @Test
+    fun rejectsDecoyPlaceholderMediaFilenames() {
+        val decoys = listOf(
+            "https://example.com/static/media/test.mp4",
+            "https://example.com/assets/blank.mp4",
+            "https://cdn.example.com/dummy.mp4",
+            "https://cdn.example.com/empty.webm",
+            "https://cdn.example.com/sample.mov",
+            "https://cdn.example.com/probe.mp4",
+            "https://cdn.example.com/silent.mp4",
+            "https://cdn.example.com/placeholder.mp4",
+            "https://cdn.example.com/pixel.mp4",
+            "https://cdn.example.com/black.mp4",
+            "https://cdn.example.com/loading.mp4",
+            "https://cdn.example.com/intro_test.mp4"
+        )
+        decoys.forEach { url ->
+            assertTrue(url, StreamClassifier.isDecoyMedia(url))
+            assertFalse(url, StreamClassifier.isDirectStream(url))
+            assertEquals(url, StreamKind.UNKNOWN, StreamClassifier.classify(url, "video/mp4"))
+        }
+        val real = "https://cdn.example.com/video/movie-1080p.mp4"
+        assertFalse(StreamClassifier.isDecoyMedia(real))
+        assertTrue(StreamClassifier.isDirectStream(real))
+        assertEquals(StreamKind.PROGRESSIVE, StreamClassifier.classify(real, null))
+        assertFalse(StreamClassifier.isDecoyMedia("https://cdn.example.com/video/latest.mp4"))
+        assertTrue(StreamClassifier.isDirectStream("https://cdn.example.com/hls/test.m3u8"))
+    }
 }

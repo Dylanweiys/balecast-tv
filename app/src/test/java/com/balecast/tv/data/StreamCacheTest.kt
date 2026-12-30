@@ -144,4 +144,31 @@ class StreamCacheTest {
         assertEquals(1, decoded.size)
         assertEquals("第22集", decoded.single().episodes.single().title)
     }
+
+    @Test
+    fun cachedDecoyTestMp4IsIgnoredAndCleared() {
+        val store = MemoryStreamCacheStore()
+        val pageUrl = "https://site.example/play/decoy.html"
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://example.com/static/media/test.mp4",
+                headers = CapturedHeaders(),
+                cachedAt = 21L
+            )
+        )
+        assertNull(CachedResume.lookup(store, pageUrl, allowCache = true))
+        assertNull(store.get(pageUrl))
+        val encoded = StreamCacheCodec.encode(
+            listOf(
+                StreamCacheRecord(
+                    pageUrl = pageUrl,
+                    streamUrl = "https://example.com/static/media/test.mp4",
+                    headers = CapturedHeaders(),
+                    cachedAt = 22L
+                )
+            )
+        )
+        assertTrue(StreamCacheCodec.decode(encoded).isEmpty())
+    }
 }

@@ -40,6 +40,8 @@ object EpisodeExtractor {
     private val feifei = Regex("""^(.*)/play/(\d+)/(\d+)-(\d+)(\.html?)$""", RegexOption.IGNORE_CASE)
     private val maccms = Regex("""^(.*)/(vodplay|play)/(\d+)-(\d+)-(\d+)(\.html?)$""", RegexOption.IGNORE_CASE)
     private val generic = Regex("""^(.*?)(\d+)([^/\d]*)$""")
+    private val htmlTag = Regex("<[^>]+>")
+    private val whitespace = Regex("\\s+")
 
     fun extract(html: String, pageUrl: String): EpisodePlaylist {
         val current = canonicalize(pageUrl, pageUrl)
@@ -186,9 +188,9 @@ object EpisodeExtractor {
     }
 
     private fun cleanLabel(raw: String): String {
-        return raw.replace(Regex("<[^>]+>"), " ")
+        return raw.replace(htmlTag, " ")
             .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
             .trim()
     }
 

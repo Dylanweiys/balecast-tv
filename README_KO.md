@@ -19,13 +19,13 @@ BaleCast TV(`com.balecast.tv`)는 Android TV용 광고 없는 LAN 동영상 플�
 
 ## 설치
 
-1. 릴리스 첨부 파일에서 `balecast-tv-v1.3.0.apk`를 받거나 로컬에서 빌드합니다.
+1. 릴리스 첨부 파일에서 `balecast-tv-v1.3.1.apk`를 받거나 로컬에서 빌드합니다.
 2. Android TV에서 알 수 없는 출처 앱 설치를 허용합니다.
 3. ADB로 설치합니다.
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.3.0.apk
+adb install -r balecast-tv-v1.3.1.apk
 ```
 
 4. **BaleCast TV**를 실행합니다. 홈 화면에 LAN 주소와 QR 코드가 표시됩니다.

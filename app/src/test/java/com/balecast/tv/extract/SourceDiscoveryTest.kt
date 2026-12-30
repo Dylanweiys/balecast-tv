@@ -163,6 +163,82 @@ class StreamProbeEvalTest {
         assertTrue(result.playable)
         assertEquals(720, result.quality.height)
     }
+
+    @Test
+    fun rejectsTinyProgressiveMp4ButKeepsPlaylistsAndLargeFiles() {
+        val tinyRange = StreamProbe.totalBytesOf(
+            contentRange = "bytes 0-2047/4096",
+            contentLength = 2048L,
+            code = 206
+        )
+        assertEquals(4096L, tinyRange)
+        assertFalse(
+            StreamProbe.evaluate(
+                206,
+                "video/mp4",
+                "ftypisom",
+                "https://cdn.example.com/video/discovered.mp4",
+                totalBytes = tinyRange
+            ).playable
+        )
+        val tinyLength = StreamProbe.totalBytesOf(
+            contentRange = null,
+            contentLength = 512_000L,
+            code = 200
+        )
+        assertEquals(512_000L, tinyLength)
+        assertFalse(
+            StreamProbe.evaluate(
+                200,
+                "video/mp4",
+                "ftypisom",
+                "https://cdn.example.com/video/discovered.mp4",
+                totalBytes = tinyLength
+            ).playable
+        )
+        assertTrue(
+            StreamProbe.evaluate(
+                206,
+                "video/mp4",
+                "ftypisom",
+                "https://cdn.example.com/video/movie-1080p.mp4",
+                totalBytes = StreamProbe.MIN_FEATURE_BYTES
+            ).playable
+        )
+        val smallPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720
+            index.m3u8
+        """.trimIndent()
+        assertTrue(
+            StreamProbe.evaluate(
+                200,
+                "application/vnd.apple.mpegurl",
+                smallPlaylist,
+                "https://cdn.example.com/hls/index.m3u8",
+                totalBytes = 1200L
+            ).playable
+        )
+        assertTrue(
+            StreamProbe.evaluate(
+                200,
+                "application/dash+xml",
+                "<MPD></MPD>",
+                "https://cdn.example.com/dash/manifest.mpd",
+                totalBytes = 800L
+            ).playable
+        )
+        assertTrue(
+            StreamProbe.evaluate(
+                200,
+                "video/mp4",
+                "ftypisom",
+                "https://cdn.example.com/video/user-pasted.mp4",
+                totalBytes = 4096L,
+                rejectTinyProgressive = false
+            ).playable
+        )
+    }
 }
 
 class SourceExtractorTest {

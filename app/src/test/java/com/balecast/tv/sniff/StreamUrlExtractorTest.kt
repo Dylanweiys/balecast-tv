@@ -44,4 +44,19 @@ class StreamUrlExtractorTest {
         )
         assertEquals(listOf("https://cdn.example.com/live/index.m3u8"), urls)
     }
+
+    @Test
+    fun dropsDecoyPlaceholderMediaFromExtractedCandidates() {
+        val urls = StreamUrlExtractor.extract(
+            """
+              {"a":"https://example.com/static/media/test.mp4",
+               "b":"https://cdn.example.com/blank.mp4",
+               "c":"https://cdn.example.com/video/movie-1080p.mp4"}
+            """.trimIndent(),
+            "https://play.example.com/watch/1"
+        )
+        assertEquals(listOf("https://cdn.example.com/video/movie-1080p.mp4"), urls)
+        assertTrue(StreamUrlExtractor.isObviousNonStream("https://example.com/static/media/test.mp4"))
+        assertFalse(StreamUrlExtractor.isObviousNonStream("https://cdn.example.com/video/movie-1080p.mp4"))
+    }
 }

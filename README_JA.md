@@ -19,13 +19,13 @@ BaleCast TV（`com.balecast.tv`）は、Android TV 向けの広告なし LAN 動
 
 ## インストール
 
-1. リリース資産から `balecast-tv-v1.3.0.apk` をダウンロードするか、ローカルでビルドします。
+1. リリース資産から `balecast-tv-v1.3.1.apk` をダウンロードするか、ローカルでビルドします。
 2. Android TV で提供元不明アプリのインストールを許可します。
 3. ADB でインストールします。
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.3.0.apk
+adb install -r balecast-tv-v1.3.1.apk
 ```
 
 4. **BaleCast TV** を起動します。ホーム画面に LAN の URL と QR コードが表示されます。
