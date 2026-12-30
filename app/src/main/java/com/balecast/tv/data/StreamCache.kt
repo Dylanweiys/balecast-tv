@@ -7,7 +7,7 @@ import com.balecast.tv.sniff.StreamClassifier
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val CACHE_SCHEMA_VERSION = 6
+const val CACHE_SCHEMA_VERSION = 7
 
 data class StreamCacheRecord(
     val pageUrl: String,

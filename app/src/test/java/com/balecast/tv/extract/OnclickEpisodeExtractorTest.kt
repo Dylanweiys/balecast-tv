@@ -273,6 +273,27 @@ class OnclickEpisodeExtractorTest {
     }
 
     @Test
+    fun chainedReplaceTemplateResolvesExactEpisodeApiUrls() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = thisPatternHtml(replaceTemplate = true)
+        val ep1 = OnclickEpisodeExtractor.resolve(html, page, "$page#balecast_ep=ep1")
+        assertNotNull(ep1)
+        assertEquals("ep1", ep1!!.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep1", ep1.apiUrl)
+
+        val ep2 = OnclickEpisodeExtractor.resolve(html, page, "$page#balecast_ep=ep2")
+        assertNotNull(ep2)
+        assertEquals("ep2", ep2!!.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep2", ep2.apiUrl)
+
+        val ep46 = OnclickEpisodeExtractor.resolve(html, page, "$page#balecast_ep=ep46")
+        assertNotNull(ep46)
+        assertEquals("ep46", ep46!!.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep46", ep46.apiUrl)
+        assertEquals(45, ep46.playlist.currentEpisodeIndex)
+    }
+
+    @Test
     fun literalOnclickSlugPatternStillExtractsLoadEpisodes() {
         val page = "https://drama.example.com/show/20093523.html"
         val html = """
@@ -302,7 +323,11 @@ class OnclickEpisodeExtractorTest {
         assertEquals("https://drama.example.com/_gp/20093523/ep1", switched.apiUrl)
     }
 
-    private fun thisPatternHtml(count: Int = 46, includeScript: Boolean = true): String {
+    private fun thisPatternHtml(
+        count: Int = 46,
+        includeScript: Boolean = true,
+        replaceTemplate: Boolean = false
+    ): String {
         return buildString {
             append("<html><head><title>示例剧集</title></head><body><ul class=\"episode-list\">")
             for (i in count downTo 1) {
@@ -312,12 +337,24 @@ class OnclickEpisodeExtractorTest {
             }
             append("</ul>")
             if (includeScript) {
-                append(
+                val helperBody = if (replaceTemplate) {
                     """
-                    <script>
+                      function on_ep(ep_slug) {
+                        var url = '/_gp/{0}/{1}'.replace('{0}', '20093523').replace('{1}', ep_slug);
+                        $.get(url, function(data) {});
+                      }
+                    """.trimIndent()
+                } else {
+                    """
                       function on_ep(slug) {
                         $.get('/_gp/20093523/' + slug, function(res) {});
                       }
+                    """.trimIndent()
+                }
+                append(
+                    """
+                    <script>
+                      $helperBody
                       function on_play_btn(node) {
                         on_ep(node.getAttribute('ep_slug'));
                       }

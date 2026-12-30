@@ -84,11 +84,11 @@ object OnclickEpisodeExtractor {
 
     fun resolve(html: String, pageUrl: String, requestUrl: String = pageUrl): OnclickEpisodePlan? {
         val resolved = resolvePlaylist(html, pageUrl, requestUrl) ?: return null
-        val prefix = apiPrefix(html, resolved.functionName) ?: return null
         val current = resolved.episodes[resolved.currentIndex]
+        val apiPath = apiUrlForSlug(html, resolved.functionName, current.slug) ?: return null
         return OnclickEpisodePlan(
             playlist = resolved.playlist,
-            apiUrl = absolutize(prefix + current.slug, pageUrl),
+            apiUrl = absolutize(apiPath, pageUrl),
             slug = current.slug,
             pageUrl = canonicalUrl(pageUrl, current.slug),
             functionName = resolved.functionName
@@ -282,17 +282,22 @@ object OnclickEpisodeExtractor {
         return null
     }
 
-    private fun apiPrefix(html: String, functionName: String): String? {
-        val body = functionBody(html, functionName)
-        if (body != null) {
-            prefixFromBody(body)?.let { return it }
-            helperFunctions(body, functionName).forEach { helper ->
-                functionBody(html, helper)?.let { helperBody ->
-                    prefixFromBody(helperBody)?.let { return it }
-                }
-            }
+    private fun apiUrlForSlug(html: String, functionName: String, slug: String): String? {
+        functionBodies(html, functionName).forEach { body ->
+            replaceTemplateUrl(body, slug)?.let { return it }
+            prefixFromBody(body)?.let { return it + slug }
         }
         return null
+    }
+
+    private fun functionBodies(html: String, functionName: String): List<String> {
+        val bodies = ArrayList<String>()
+        val body = functionBody(html, functionName) ?: return bodies
+        bodies.add(body)
+        helperFunctions(body, functionName).forEach { helper ->
+            functionBody(html, helper)?.let { bodies.add(it) }
+        }
+        return bodies
     }
 
     private fun helperFunctions(body: String, functionName: String): List<String> {
@@ -321,6 +326,115 @@ object OnclickEpisodeExtractor {
     private fun templatePrefix(body: String): String? {
         val match = templatePrefixRegex.find(body) ?: return null
         return match.groupValues[1].takeIf { it.isNotBlank() }
+    }
+
+    private data class ReplaceOp(
+        val placeholder: String,
+        val literal: String?,
+        val param: Boolean
+    )
+
+    private fun replaceTemplateUrl(body: String, slug: String): String? {
+        var index = 0
+        while (index < body.length) {
+            val quote = body[index]
+            if (quote != '\'' && quote != '"') {
+                index++
+                continue
+            }
+            val literal = readJsString(body, index) ?: break
+            val chainStart = skipWs(body, literal.second)
+            if (!body.startsWith(".replace", chainStart)) {
+                index = literal.second
+                continue
+            }
+            val ops = parseReplaceChain(body, chainStart)
+            if (ops.isEmpty() || ops.none { it.param }) {
+                index = literal.second
+                continue
+            }
+            var url = literal.first
+            ops.filter { !it.param }.forEach { op ->
+                url = url.replaceFirst(op.placeholder, op.literal.orEmpty())
+            }
+            ops.filter { it.param }.forEach { op ->
+                url = url.replaceFirst(op.placeholder, slug)
+            }
+            if (url.isNotBlank() && url != literal.first) return url
+            index = literal.second
+        }
+        return null
+    }
+
+    private fun parseReplaceChain(body: String, start: Int): List<ReplaceOp> {
+        val ops = ArrayList<ReplaceOp>()
+        var index = start
+        while (index < body.length) {
+            index = skipWs(body, index)
+            if (!body.startsWith(".replace", index)) break
+            index += ".replace".length
+            index = skipWs(body, index)
+            if (index >= body.length || body[index] != '(') break
+            index = skipWs(body, index + 1)
+            val placeholder = readJsString(body, index) ?: break
+            index = skipWs(body, placeholder.second)
+            if (index >= body.length || body[index] != ',') break
+            index = skipWs(body, index + 1)
+            val literal = readJsString(body, index)
+            if (literal != null) {
+                ops.add(ReplaceOp(placeholder.first, literal.first, false))
+                index = literal.second
+            } else {
+                val ident = readIdent(body, index) ?: break
+                ops.add(ReplaceOp(placeholder.first, null, true))
+                index = ident.second
+            }
+            index = skipWs(body, index)
+            if (index >= body.length || body[index] != ')') break
+            index++
+        }
+        return ops
+    }
+
+    private fun readJsString(source: String, start: Int): Pair<String, Int>? {
+        if (start >= source.length) return null
+        val quote = source[start]
+        if (quote != '\'' && quote != '"') return null
+        val value = StringBuilder()
+        var index = start + 1
+        var escape = false
+        while (index < source.length) {
+            val ch = source[index]
+            when {
+                escape -> {
+                    value.append(ch)
+                    escape = false
+                }
+                ch == '\\' -> escape = true
+                ch == quote -> return value.toString() to (index + 1)
+                else -> value.append(ch)
+            }
+            index++
+        }
+        return null
+    }
+
+    private fun readIdent(source: String, start: Int): Pair<String, Int>? {
+        if (start >= source.length) return null
+        val first = source[start]
+        if (!(first.isLetter() || first == '_' || first == '$')) return null
+        var index = start + 1
+        while (index < source.length) {
+            val ch = source[index]
+            if (ch.isLetterOrDigit() || ch == '_' || ch == '$') index++ else break
+        }
+        return source.substring(start, index) to index
+    }
+
+    private fun skipWs(source: String, start: Int): Int {
+        var index = start
+        while (index < source.length && source[index].isWhitespace()) index++
+        return index
     }
 
     private fun normalizeOrder(episodes: List<OnclickEpisode>): List<OnclickEpisode> {
