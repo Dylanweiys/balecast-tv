@@ -129,6 +129,21 @@ class StreamCacheTest {
             }
         """.trimIndent()
         assertTrue(StreamCacheCodec.decode(legacy).isEmpty())
+        val schema2 = """
+            {
+              "schemaVersion": 2,
+              "records": {
+                "https://site.example/play/legacy.html": {
+                  "pageUrl": "https://site.example/play/legacy.html",
+                  "streamUrl": "https://cdn.example.com/spot/pre-roll-clip.mp4",
+                  "episodes": [],
+                  "sources": [],
+                  "cachedAt": 1
+                }
+              }
+            }
+        """.trimIndent()
+        assertTrue(StreamCacheCodec.decode(schema2).isEmpty())
         val current = StreamCacheCodec.encode(
             listOf(
                 StreamCacheRecord(

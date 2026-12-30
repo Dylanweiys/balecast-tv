@@ -44,6 +44,7 @@ class WebViewSniffer(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val engine = SnifferEngine()
+    private val adBlocklist = PageAdBlocklist()
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private val probeGeneration = AtomicInteger(0)
     private var webView: WebView? = null
@@ -90,6 +91,7 @@ class WebViewSniffer(
         lastError = ""
         probeGeneration.incrementAndGet()
         engine.start(System.currentTimeMillis())
+        adBlocklist.clear()
 
         val view = WebView(host.context)
         webView = view
@@ -274,10 +276,12 @@ class WebViewSniffer(
                 val payload = text.orEmpty()
                 if (payload.isBlank()) return
                 val base = baseUrl.orEmpty().ifBlank { pageUrl }
-                val urls = StreamUrlExtractor.extract(payload, base)
+                val urls = adBlocklist.ingestAjax(payload, base)
                 if (urls.isEmpty()) {
-                    HtmlStreamExtractor.extractFromJsValue(payload, base)?.let { nested ->
-                        inspect(nested, mimeType = null, requestHeaders = emptyMap())
+                    if (!AdFilter.isAdApiUrl(base)) {
+                        HtmlStreamExtractor.extractFromJsValue(payload, base)?.let { nested ->
+                            inspect(nested, mimeType = null, requestHeaders = emptyMap())
+                        }
                     }
                     return
                 }
@@ -375,6 +379,7 @@ class WebViewSniffer(
         if (!running) return
         val safeUrl = WebViewSniffGuard.urlOf(url)
         if (safeUrl.isBlank()) return
+        if (adBlocklist.shouldIgnoreMedia(safeUrl)) return
         val headersMap = WebViewSniffGuard.headersOf(requestHeaders)
         HtmlStreamExtractor.nestedStreamFromUrl(safeUrl)?.let { nested ->
             if (nested != safeUrl) {
