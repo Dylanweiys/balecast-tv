@@ -66,4 +66,22 @@ class EpisodeExtractorTest {
         assertEquals(0, playlist.currentEpisodeIndex)
         assertEquals("https://stream.example.com/play/243/2-7.html", playlist.episodes[1].url)
     }
+
+    @Test
+    fun doesNotTreatLongVodIdsAsEpisodePlaylistOrLabel() {
+        val html = """
+            <html><body>
+            <a href="/vod/2026929129">2026929129</a>
+            <a href="/vod/2026929130">2026929130</a>
+            </body></html>
+        """.trimIndent()
+        val playlist = EpisodeExtractor.extract(html, "https://example.com/vod/2026929129")
+        assertEquals(0, playlist.episodes.size)
+        val meta = GenericCmsSiteExtractor.seriesMeta(
+            "https://example.com/vod/2026929129",
+            "示例影片",
+            playlist
+        )
+        assertEquals("", meta.episodeLabel)
+    }
 }

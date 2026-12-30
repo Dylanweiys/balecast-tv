@@ -144,7 +144,7 @@ class PlaybackCoordinator(
         if (playlistIndex >= 0) {
             currentEpisodeIndex = playlistIndex
             episodes = episodes.mapIndexed { index, item -> item.copy(current = index == playlistIndex) }
-            episodeLabel = episodes[playlistIndex].title
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(episodes[playlistIndex].title, cleanUrl)
         } else if (!continuingSeries) {
             episodes = emptyList()
             currentEpisodeIndex = -1
@@ -422,7 +422,9 @@ class PlaybackCoordinator(
             }
         }
         val current = episodes.firstOrNull { it.current } ?: episodes.getOrNull(currentEpisodeIndex)
-        if (current != null) episodeLabel = current.title
+        if (current != null) {
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(current.title, pageUrl)
+        }
         relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
         main.post { notifyState() }
@@ -434,7 +436,9 @@ class PlaybackCoordinator(
             seriesTitle = title.trim()
             if (!customTitle) this.title = seriesTitle
         }
-        if (!label.isNullOrBlank()) episodeLabel = label.trim()
+        if (!label.isNullOrBlank()) {
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(label, pageUrl)
+        }
         relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
     }
@@ -593,7 +597,10 @@ class PlaybackCoordinator(
             currentEpisodeIndex = cached.episodes.indexOfFirst { it.current }.let { index ->
                 if (index >= 0) index else cached.episodes.indexOfFirst { EpisodePlaylist.sameUrl(it.url, cached.pageUrl) }
             }
-            episodeLabel = episodes.getOrNull(currentEpisodeIndex)?.title.orEmpty().ifBlank { episodeLabel }
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(
+                episodes.getOrNull(currentEpisodeIndex)?.title.orEmpty().ifBlank { episodeLabel },
+                cached.pageUrl
+            )
         }
         if (cached.sources.isNotEmpty()) {
             sources = cached.sources

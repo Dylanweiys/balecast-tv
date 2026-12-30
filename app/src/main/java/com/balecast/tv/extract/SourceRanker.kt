@@ -85,7 +85,18 @@ object SourceRanker {
             val label = QualityInfo.labelOf(source.width, source.height)
             if (label.isNotBlank()) return label
         }
-        return source.quality
+        val quality = source.quality.trim()
+        return if (isPlaceholderQuality(quality)) "" else quality
+    }
+
+    fun isPlaceholderQuality(quality: String): Boolean {
+        val value = quality.trim()
+        if (value.isBlank()) return true
+        return value.equals("可播放", ignoreCase = true) ||
+            value.equals("Playable", ignoreCase = true) ||
+            value.equals("再生可能", ignoreCase = true) ||
+            value.equals("재생 가능", ignoreCase = true) ||
+            value.equals("Reproducible", ignoreCase = true)
     }
 
     fun playableVisible(sources: List<SourceItem>): List<SourceItem> {

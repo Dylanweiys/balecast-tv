@@ -33,5 +33,7 @@ class HistoryTitleTest {
         assertTrue(html.contains("it.customTitle"))
         assertFalse(html.contains("清空记录"))
         assertFalse(html.contains("再次播放"))
+        assertFalse(html.contains("src.quality || t(\"playable\")"))
+        assertTrue(html.contains("isPlaceholderQuality"))
     }
 }

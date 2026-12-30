@@ -308,12 +308,12 @@ class GenericCmsSiteExtractor : SiteExtractor {
                 SourceItem(
                     name = candidate.name,
                     url = candidate.url,
-                    quality = quality.label.ifBlank { "可播放" },
+                    quality = quality.label,
                     playable = true,
                     width = quality.width,
                     height = quality.height
                 )
-            ).ifBlank { "可播放" },
+            ).ifBlank { quality.label },
             playable = true,
             streamUrl = stream,
             width = quality.width,
@@ -427,7 +427,10 @@ class GenericCmsSiteExtractor : SiteExtractor {
             val current = playlist.episodes.firstOrNull { it.current }
                 ?: playlist.episodes.getOrNull(playlist.currentEpisodeIndex)
             val seriesTitle = title?.trim().orEmpty()
-            val episodeLabel = current?.title?.trim().orEmpty()
+            val episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(
+                current?.title?.trim().orEmpty(),
+                pageUrl
+            )
             val key = SeriesKeys.cmsKey(pageUrl) ?: SeriesKeys.infer(pageUrl)
             return SeriesMeta(key, seriesTitle, episodeLabel)
         }

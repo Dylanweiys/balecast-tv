@@ -114,12 +114,12 @@ object SniffCandidateSelector {
             SourceItem(
                 name = name,
                 url = candidate.url,
-                quality = quality.label.ifBlank { "可播放" },
+                quality = quality.label,
                 playable = true,
                 width = quality.width,
                 height = quality.height
             )
-        ).ifBlank { quality.label.ifBlank { "可播放" } }
+        ).ifBlank { quality.label }
         return SourceItem(
             name = name,
             url = candidate.url,
