@@ -109,9 +109,10 @@ class PlaybackCoordinator(
     override fun play(url: String, title: String?, forceSource: Boolean): Boolean {
         val cleanUrl = url.trim()
         if (!StreamClassifier.isHttpUrl(cleanUrl)) return false
+        if (forceSource && playSniffedLineIfNeeded(cleanUrl)) return true
         val inferredKey = SeriesKeys.infer(cleanUrl)
         val inPlaylist = episodes.any { EpisodePlaylist.sameUrl(it.url, cleanUrl) }
-        val inSources = sources.any { EpisodePlaylist.sameUrl(it.url, cleanUrl) }
+        val inSources = sources.any { sourceMatches(it, cleanUrl) }
         val sameSeries = seriesKey.isNotBlank() && inferredKey == seriesKey
         val continuingSeries = inPlaylist || inSources || sameSeries
         val existing = historyStore.findMatch(
@@ -283,10 +284,28 @@ class PlaybackCoordinator(
     }
 
     fun applySources(next: List<SourceItem>, selectedUrl: String, name: String = "", quality: String = "") {
-        sources = next.map { item -> item.copy(current = EpisodePlaylist.sameUrl(item.url, selectedUrl)) }
+        sources = next.map { item -> item.copy(current = sourceMatches(item, selectedUrl)) }
         sourceName = name.ifBlank { sources.firstOrNull { it.current }?.name.orEmpty() }
         if (quality.isNotBlank()) resolution = quality
         if (selectedUrl.isNotBlank()) url = selectedUrl
+        relatedUrls = SeriesKeys.relatedUrls(url, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+        persistHistory()
+        main.post { notifyState() }
+    }
+
+    fun applySniffedSources(
+        pageUrl: String,
+        next: List<SourceItem>,
+        selectedStream: String,
+        name: String = "",
+        quality: String = ""
+    ) {
+        sources = next.map { item ->
+            item.copy(current = sourceMatches(item, selectedStream))
+        }
+        sourceName = name.ifBlank { sources.firstOrNull { it.current }?.name.orEmpty() }
+        if (quality.isNotBlank()) resolution = quality
+        if (pageUrl.isNotBlank()) url = pageUrl
         relatedUrls = SeriesKeys.relatedUrls(url, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
         main.post { notifyState() }
@@ -297,7 +316,7 @@ class PlaybackCoordinator(
         val label = QualityInfo.labelOf(width, height)
         if (label.isNotBlank()) resolution = label
         sources = sources.map { item ->
-            if (EpisodePlaylist.sameUrl(item.url, url)) {
+            if (sourceMatches(item, url) || (lastStreamUrl.isNotBlank() && sourceMatches(item, lastStreamUrl))) {
                 item.copy(
                     width = width,
                     height = height,
@@ -315,11 +334,13 @@ class PlaybackCoordinator(
 
     private fun maybeVerifyBetterSource(): Boolean {
         if (forceSource) return false
-        val current = sources.firstOrNull { EpisodePlaylist.sameUrl(it.url, url) } ?: return false
+        val current = sources.firstOrNull {
+            sourceMatches(it, url) || (lastStreamUrl.isNotBlank() && sourceMatches(it, lastStreamUrl))
+        } ?: return false
         val currentTier = SourceRanker.tier(current)
         if (currentTier == SourceRanker.TIER_1080 || currentTier == SourceRanker.TIER_ABOVE_1080) return false
         val best = SourceRanker.selectBest(sources.filter { it.playable && it.streamUrl.isNotBlank() })
-        if (best != null && !EpisodePlaylist.sameUrl(best.url, url) && SourceRanker.tier(best) < currentTier) {
+        if (best != null && !sourceMatches(best, lastStreamUrl.ifBlank { url }) && SourceRanker.tier(best) < currentTier) {
             switchToSource(best, "已切换到更清晰的线路 ${best.name}")
             return true
         }
@@ -327,22 +348,26 @@ class PlaybackCoordinator(
     }
 
     private fun switchToSource(next: SourceItem, message: String) {
-        sources = sources.map { item -> item.copy(current = EpisodePlaylist.sameUrl(item.url, next.url)) }
+        sources = sources.map { item -> item.copy(current = sourceMatches(item, next.url) || sourceMatches(item, next.streamUrl)) }
         sourceName = next.name
         resolution = next.quality
-        url = next.url
+        val sniffedLine = StreamClassifier.isDirectStream(next.url) ||
+            (next.streamUrl.isNotBlank() && StreamClassifier.isDirectStream(next.streamUrl) && StreamClassifier.isDirectStream(next.url))
+        if (!sniffedLine && next.url.isNotBlank()) url = next.url
         setStatus(PlaybackStatus.PLAYING, message)
+        val playUrl = next.streamUrl.ifBlank { next.url }
         val headers = CapturedHeaders(
-            referer = originOf(next.url)?.plus("/") ?: next.url,
-            origin = originOf(next.url),
-            userAgent = DEFAULT_UA
+            referer = lastHeaders.referer ?: (originOf(url)?.plus("/") ?: url),
+            origin = lastHeaders.origin ?: originOf(url),
+            userAgent = lastHeaders.userAgent ?: DEFAULT_UA,
+            cookie = lastHeaders.cookie
         )
-        lastStreamUrl = next.streamUrl
+        lastStreamUrl = playUrl
         lastHeaders = headers
         val stream = ResolvedStream(
-            pageUrl = next.url,
+            pageUrl = url.ifBlank { next.url },
             title = title,
-            streamUrl = next.streamUrl,
+            streamUrl = playUrl,
             headers = headers
         )
         main.post {
@@ -353,7 +378,10 @@ class PlaybackCoordinator(
 
     private fun visibleSources(): List<SourceItem> {
         return SourceRanker.playableVisible(sources).map { item ->
-            item.copy(current = EpisodePlaylist.sameUrl(item.url, url))
+            item.copy(
+                current = sourceMatches(item, url) ||
+                    (lastStreamUrl.isNotBlank() && sourceMatches(item, lastStreamUrl))
+            )
         }
     }
 
@@ -361,16 +389,20 @@ class PlaybackCoordinator(
         if (forceSource) return null
         val current = url
         if (current.isNotBlank()) failedSources.add(EpisodePlaylist.normalize(current))
+        if (lastStreamUrl.isNotBlank()) failedSources.add(EpisodePlaylist.normalize(lastStreamUrl))
         val next = SourceRanker.ranked(sources).firstOrNull { source ->
             source.playable &&
                 source.streamUrl.isNotBlank() &&
-                EpisodePlaylist.normalize(source.url) !in failedSources
+                EpisodePlaylist.normalize(source.url) !in failedSources &&
+                EpisodePlaylist.normalize(source.streamUrl) !in failedSources
         } ?: return null
         sources = sources.map { item ->
-            if (EpisodePlaylist.normalize(item.url) in failedSources) {
+            if (EpisodePlaylist.normalize(item.url) in failedSources ||
+                (item.streamUrl.isNotBlank() && EpisodePlaylist.normalize(item.streamUrl) in failedSources)
+            ) {
                 item.copy(playable = false, quality = "不可用", current = false)
             } else {
-                item.copy(current = EpisodePlaylist.sameUrl(item.url, next.url))
+                item.copy(current = sourceMatches(item, next.url) || sourceMatches(item, next.streamUrl))
             }
         }
         switchToSource(next, "正在切换备用线路 ${next.name}")
@@ -434,6 +466,40 @@ class PlaybackCoordinator(
         historyStore.updateTitle(request.pageUrl, cleaned, seriesTitle = cleaned, episodeLabel = episodeLabel)
         persistHistory()
         return request.copy(title = cleaned)
+    }
+
+    private fun playSniffedLineIfNeeded(cleanUrl: String): Boolean {
+        if (!StreamClassifier.isDirectStream(cleanUrl)) return false
+        val match = sources.firstOrNull { sourceMatches(it, cleanUrl) } ?: return false
+        val stream = match.streamUrl.ifBlank { match.url }
+        if (!StreamClassifier.isDirectStream(stream)) return false
+        if (url.isBlank() || StreamClassifier.isDirectStream(url)) return false
+        this.forceSource = true
+        this.busy = true
+        sources = sources.map { item -> item.copy(current = sourceMatches(item, stream) || sourceMatches(item, match.url)) }
+        sourceName = match.name
+        if (match.quality.isNotBlank()) resolution = match.quality
+        val headers = lastHeaders.copy(
+            userAgent = lastHeaders.userAgent ?: DEFAULT_UA,
+            referer = lastHeaders.referer ?: (originOf(url)?.plus("/") ?: url),
+            origin = lastHeaders.origin ?: originOf(url)
+        )
+        lastStreamUrl = stream
+        lastHeaders = headers
+        val page = url
+        val streamResolved = ResolvedStream(page, title, stream, headers)
+        setStatus(PlaybackStatus.PLAYING, "开始播放")
+        main.post {
+            listeners.forEach { it.onPlayResolved(streamResolved) }
+            notifyState()
+        }
+        return true
+    }
+
+    private fun sourceMatches(item: SourceItem, target: String): Boolean {
+        if (target.isBlank()) return false
+        return EpisodePlaylist.sameUrl(item.url, target) ||
+            (item.streamUrl.isNotBlank() && EpisodePlaylist.sameUrl(item.streamUrl, target))
     }
 
     private fun persistHistory() {
