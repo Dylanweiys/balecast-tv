@@ -144,7 +144,7 @@ class PlaybackCoordinator(
         if (playlistIndex >= 0) {
             currentEpisodeIndex = playlistIndex
             episodes = episodes.mapIndexed { index, item -> item.copy(current = index == playlistIndex) }
-            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(episodes[playlistIndex].title, cleanUrl)
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, playlistIndex)
         } else if (!continuingSeries) {
             episodes = emptyList()
             currentEpisodeIndex = -1
@@ -421,24 +421,24 @@ class PlaybackCoordinator(
                 episodes = episodes.mapIndexed { index, item -> item.copy(current = index == existingIndex) }
             }
         }
-        val current = episodes.firstOrNull { it.current } ?: episodes.getOrNull(currentEpisodeIndex)
-        if (current != null) {
-            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(current.title, pageUrl)
-        }
+        episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, currentEpisodeIndex)
         relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
         main.post { notifyState() }
     }
 
-    fun applySeriesMeta(pageUrl: String, key: String?, title: String?, label: String?) {
+    fun applySeriesMeta(
+        pageUrl: String,
+        key: String?,
+        title: String?,
+        @Suppress("UNUSED_PARAMETER") label: String?
+    ) {
         if (!key.isNullOrBlank()) seriesKey = key
         if (!title.isNullOrBlank()) {
             seriesTitle = title.trim()
             if (!customTitle) this.title = seriesTitle
         }
-        if (!label.isNullOrBlank()) {
-            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(label, pageUrl)
-        }
+        episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, currentEpisodeIndex)
         relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
     }
@@ -597,10 +597,7 @@ class PlaybackCoordinator(
             currentEpisodeIndex = cached.episodes.indexOfFirst { it.current }.let { index ->
                 if (index >= 0) index else cached.episodes.indexOfFirst { EpisodePlaylist.sameUrl(it.url, cached.pageUrl) }
             }
-            episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(
-                episodes.getOrNull(currentEpisodeIndex)?.title.orEmpty().ifBlank { episodeLabel },
-                cached.pageUrl
-            )
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, currentEpisodeIndex)
         }
         if (cached.sources.isNotEmpty()) {
             sources = cached.sources

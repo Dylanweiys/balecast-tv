@@ -15,7 +15,8 @@ class GenericCmsSiteExtractor : SiteExtractor {
     override fun extract(request: ExtractionRequest): ExtractionResult {
         val fetcher = request.fetcher
         val pageUrl = request.url
-        val result = when (val fetched = fetcher.fetch(pageUrl)) {
+        val fetchUrl = OnclickEpisodeExtractor.fetchUrl(pageUrl)
+        val result = when (val fetched = fetcher.fetch(fetchUrl)) {
             is FetchResult.Ok -> resolveHtml(request, fetched)
             is FetchResult.HttpError -> ExtractionResult.Fallback(
                 title = null,
@@ -58,9 +59,14 @@ class GenericCmsSiteExtractor : SiteExtractor {
         val pageUrl = request.url
         val html = fetched.body
         val finalUrl = pageUrl.ifBlank { fetched.finalUrl }
-        val extracted = extractPage(html, finalUrl, fetcher, fetched.cookie)
-        val discovered = SourceExtractor.discover(html, finalUrl)
-        val playlist = playlistForPage(finalUrl, html)
+        val fetchUrl = OnclickEpisodeExtractor.fetchUrl(finalUrl)
+        val onclick = OnclickEpisodeExtractor.resolve(html, fetchUrl, request.url)
+        if (onclick != null) {
+            return resolveOnclick(request, fetched, html, onclick)
+        }
+        val extracted = extractPage(html, fetchUrl, fetcher, fetched.cookie)
+        val discovered = SourceExtractor.discover(html, fetchUrl)
+        val playlist = playlistForPage(fetchUrl, html)
         if (discovered.size <= 1) {
             return singleSource(request, finalUrl, extracted, playlist, discovered)
         }
@@ -344,7 +350,78 @@ class GenericCmsSiteExtractor : SiteExtractor {
     }
 
     private fun playlistForPage(pageUrl: String, html: String): EpisodePlaylist {
-        return EpisodeExtractor.extract(html, pageUrl)
+        val onclick = OnclickEpisodeExtractor.extract(html, OnclickEpisodeExtractor.fetchUrl(pageUrl), pageUrl)
+        if (onclick.episodes.size > 1) return onclick
+        return EpisodeExtractor.extract(html, OnclickEpisodeExtractor.fetchUrl(pageUrl))
+    }
+
+    private fun resolveOnclick(
+        request: ExtractionRequest,
+        fetched: FetchResult.Ok,
+        html: String,
+        plan: OnclickEpisodePlan
+    ): ExtractionResult {
+        val title = HtmlStreamExtractor.extractTitle(html)
+        val headers = HeaderPropagator.playbackHeaders(
+            pageUrl = plan.pageUrl,
+            referer = OnclickEpisodeExtractor.fetchUrl(plan.pageUrl),
+            cookie = fetched.cookie
+        )
+        val api = request.fetcher.fetch(
+            plan.apiUrl,
+            FetchContext(referer = OnclickEpisodeExtractor.fetchUrl(plan.pageUrl), cookie = fetched.cookie)
+        )
+        if (api !is FetchResult.Ok) {
+            return ExtractionResult.Fallback(
+                title = title,
+                detail = "剧集接口请求失败，改用网页嗅探",
+                playlist = plan.playlist,
+                sources = emptyList()
+            )
+        }
+        val streams = LinkedHashSet<String>()
+        com.balecast.tv.sniff.StreamUrlExtractor.extract(api.body, plan.apiUrl).forEach { streams.add(it) }
+        HtmlStreamExtractor.extract(api.body, plan.apiUrl).streamUrl?.let { streams.add(it) }
+        if (streams.isEmpty()) {
+            return ExtractionResult.Fallback(
+                title = title,
+                detail = "剧集接口未返回播放地址，改用网页嗅探",
+                playlist = plan.playlist
+            )
+        }
+        val candidates = streams.map { url ->
+            com.balecast.tv.sniff.StreamCandidate(
+                url = url,
+                kind = StreamClassifier.classify(url, null),
+                headers = com.balecast.tv.sniff.CapturedHeaders(
+                    referer = headers.referer,
+                    origin = headers.origin,
+                    userAgent = headers.userAgent,
+                    cookie = headers.cookie
+                )
+            )
+        }
+        val selection = com.balecast.tv.sniff.SniffCandidateSelector.select(candidates, request.prober)
+        val chosen = selection.selected
+        if (chosen == null) {
+            return ExtractionResult.Fallback(
+                title = title,
+                detail = "剧集线路探测失败，改用网页嗅探",
+                playlist = plan.playlist,
+                sources = selection.sources
+            )
+        }
+        return playableResult(
+            streamUrl = chosen.url,
+            title = title,
+            source = "onclick-ajax",
+            pageUrl = plan.pageUrl,
+            playlist = plan.playlist,
+            sources = selection.sources,
+            sourceName = selection.sourceName,
+            quality = selection.quality,
+            headers = headers
+        )
     }
 
     private fun extractPage(
@@ -424,13 +501,8 @@ class GenericCmsSiteExtractor : SiteExtractor {
         const val FAST_1080_GRACE_MS = 700L
 
         fun seriesMeta(pageUrl: String, title: String?, playlist: EpisodePlaylist): SeriesMeta {
-            val current = playlist.episodes.firstOrNull { it.current }
-                ?: playlist.episodes.getOrNull(playlist.currentEpisodeIndex)
             val seriesTitle = title?.trim().orEmpty()
-            val episodeLabel = com.balecast.tv.data.EpisodeLabel.sanitize(
-                current?.title?.trim().orEmpty(),
-                pageUrl
-            )
+            val episodeLabel = com.balecast.tv.data.EpisodeLabel.fromPlaylist(playlist)
             val key = SeriesKeys.cmsKey(pageUrl) ?: SeriesKeys.infer(pageUrl)
             return SeriesMeta(key, seriesTitle, episodeLabel)
         }

@@ -23,7 +23,10 @@ data class EpisodePlaylist(
         }
 
         fun normalize(url: String): String {
-            return url.trim().substringBefore('#').trimEnd('/').lowercase()
+            val trimmed = url.trim()
+            val base = trimmed.substringBefore('#').trimEnd('/').lowercase()
+            val slug = OnclickEpisodeExtractor.slugOf(trimmed)
+            return if (slug.isBlank()) base else "$base#${OnclickEpisodeExtractor.HASH_KEY}=${slug.lowercase()}"
         }
     }
 }
@@ -191,8 +194,6 @@ object EpisodeExtractor {
 
     private fun guessTitle(url: String): String {
         val path = pathOf(url)
-        val inferred = com.balecast.tv.data.EpisodeLabel.inferFromUrl(url)
-        if (inferred.isNotBlank()) return inferred.padStart(2, '0')
         val segment = path.substringAfterLast('/')
         return if (segment.all { it.isDigit() } && segment.length >= 5) "" else segment
     }

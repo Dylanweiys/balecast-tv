@@ -1,5 +1,6 @@
 package com.balecast.tv.extract
 
+import com.balecast.tv.data.EpisodeLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -83,5 +84,6 @@ class EpisodeExtractorTest {
             playlist
         )
         assertEquals("", meta.episodeLabel)
+        assertEquals("", EpisodeLabel.fromPlaylist(playlist))
     }
 }

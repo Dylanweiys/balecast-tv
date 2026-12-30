@@ -1,41 +1,32 @@
 package com.balecast.tv.data
 
-import com.balecast.tv.extract.SeriesKeys
+import com.balecast.tv.extract.EpisodePlaylist
+import com.balecast.tv.server.EpisodeItem
 
 object EpisodeLabel {
     private val pureDigits = Regex("""^\d+$""")
-    private val vodSlug = Regex("""(?:^|/)vod/(\d+)(?:\.html?)?$""", RegexOption.IGNORE_CASE)
-    private val trailingDigits = Regex("""(\d+)(?:\.html?)?$""")
 
-    fun sanitize(label: String, url: String = ""): String {
+    fun fromEpisodes(episodes: List<EpisodeItem>, currentIndex: Int = -1): String {
+        if (episodes.size <= 1) return ""
+        val current = episodes.firstOrNull { it.current }
+            ?: episodes.getOrNull(currentIndex)
+        return current?.title?.trim().orEmpty()
+    }
+
+    fun fromPlaylist(playlist: EpisodePlaylist): String {
+        return fromEpisodes(playlist.episodes, playlist.currentEpisodeIndex)
+    }
+
+    fun sanitize(label: String): String {
         val trimmed = label.trim()
-        if (trimmed.isBlank()) return ""
-        if (isCorruptVideoId(trimmed, url)) return inferFromUrl(url)
+        if (trimmed.isBlank() || isCorruptVideoId(trimmed)) return ""
         return trimmed
     }
 
-    fun heal(label: String, url: String): String {
-        val trimmed = label.trim()
-        if (trimmed.isBlank()) return ""
-        if (!isCorruptVideoId(trimmed, url)) return trimmed
-        return inferFromUrl(url)
-    }
+    fun heal(label: String): String = sanitize(label)
 
-    fun inferFromUrl(url: String): String {
-        val path = SeriesKeys.pathOf(url).ifBlank { url }
-        if (vodSlug.containsMatchIn(path)) return ""
-        val digits = trailingDigits.find(path)?.groupValues?.getOrNull(1).orEmpty()
-        if (digits.isBlank() || digits.length >= 5) return ""
-        return digits.trimStart('0').ifBlank { "0" }.let { number ->
-            if (digits.length >= 2) digits else number
-        }
-    }
-
-    fun isCorruptVideoId(label: String, url: String = ""): Boolean {
+    fun isCorruptVideoId(label: String): Boolean {
         val trimmed = label.trim()
-        if (!pureDigits.matches(trimmed)) return false
-        if (trimmed.length >= 5) return true
-        val path = SeriesKeys.pathOf(url)
-        return vodSlug.containsMatchIn(path) && path.contains(trimmed)
+        return pureDigits.matches(trimmed) && trimmed.length >= 5
     }
 }

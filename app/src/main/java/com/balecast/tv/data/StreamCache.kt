@@ -28,18 +28,18 @@ class MemoryStreamCacheStore : StreamCacheStore {
     private val records = LinkedHashMap<String, StreamCacheRecord>()
 
     @Synchronized
-    override fun get(pageUrl: String): StreamCacheRecord? = records[ResumePolicy.normalize(pageUrl)]
+    override fun get(pageUrl: String): StreamCacheRecord? = records[cacheKey(pageUrl)]
 
     @Synchronized
     override fun save(record: StreamCacheRecord) {
-        val key = ResumePolicy.normalize(record.pageUrl)
+        val key = cacheKey(record.pageUrl)
         if (key.isBlank() || record.streamUrl.isBlank()) return
         records[key] = record
     }
 
     @Synchronized
     override fun clear(pageUrl: String) {
-        records.remove(ResumePolicy.normalize(pageUrl))
+        records.remove(cacheKey(pageUrl))
     }
 
     @Synchronized
@@ -57,11 +57,15 @@ class MemoryStreamCacheStore : StreamCacheStore {
     }
 }
 
+internal fun cacheKey(pageUrl: String): String {
+    return com.balecast.tv.extract.EpisodePlaylist.normalize(pageUrl)
+}
+
 object StreamCacheCodec {
     fun encode(records: List<StreamCacheRecord>): String {
         val root = JSONObject()
         records.forEach { record ->
-            root.put(ResumePolicy.normalize(record.pageUrl), toJson(record))
+            root.put(cacheKey(record.pageUrl), toJson(record))
         }
         return root.toString()
     }

@@ -24,7 +24,7 @@ object HistoryIndex {
             val key = item.seriesKey.ifBlank { SeriesKeys.infer(item.url) }
             item.copy(
                 seriesKey = key,
-                episodeLabel = EpisodeLabel.heal(item.episodeLabel, item.url)
+                episodeLabel = EpisodeLabel.heal(item.episodeLabel)
             )
         }
         val groups = LinkedHashMap<String, MutableList<HistoryItem>>()
@@ -52,10 +52,7 @@ object HistoryIndex {
             else -> false
         }
         val title = pickTitle(write, match, customTitle)
-        val episodeLabel = EpisodeLabel.sanitize(
-            write.episodeLabel.ifBlank { match?.episodeLabel.orEmpty() },
-            write.url
-        )
+        val episodeLabel = EpisodeLabel.sanitize(write.episodeLabel)
         val positionMs = if (write.positionMs > 0L) write.positionMs else match?.positionMs ?: 0L
         val durationMs = if (write.durationMs > 0L) write.durationMs else match?.durationMs ?: 0L
         val nextItem = HistoryItem(
@@ -94,10 +91,10 @@ object HistoryIndex {
             if (!matches(item, url, key, related)) {
                 item
             } else if (item.customTitle && !customTitle) {
-                item.copy(episodeLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel }, item.url))
+                item.copy(episodeLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel }))
             } else {
                 val nextCustom = customTitle || item.customTitle
-                val nextLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel }, item.url)
+                val nextLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel })
                 val nextTitle = pickTitle(
                     HistoryWrite(
                         title = title,
