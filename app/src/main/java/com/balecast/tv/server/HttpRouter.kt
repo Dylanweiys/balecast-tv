@@ -181,7 +181,7 @@ internal fun statusJson(snapshot: StatusSnapshot): String {
         append("\"playing\":").append(snapshot.playing).append(",")
         append("\"currentEpisodeIndex\":").append(snapshot.currentEpisodeIndex).append(",")
         append("\"sourceName\":\"").append(HttpParser.jsonEscape(snapshot.sourceName)).append("\",")
-        append("\"resolution\":\"").append(HttpParser.jsonEscape(snapshot.resolution)).append("\",")
+        append("\"resolution\":\"").append(HttpParser.jsonEscape(sanitizedResolution(snapshot.resolution))).append("\",")
         append("\"episodes\":[")
         snapshot.episodes.forEachIndexed { index, episode ->
             if (index > 0) append(',')
@@ -198,7 +198,7 @@ internal fun statusJson(snapshot: StatusSnapshot): String {
             append("{")
             append("\"name\":\"").append(HttpParser.jsonEscape(source.name)).append("\",")
             append("\"url\":\"").append(HttpParser.jsonEscape(source.url)).append("\",")
-            append("\"quality\":\"").append(HttpParser.jsonEscape(source.quality)).append("\",")
+            append("\"quality\":\"").append(HttpParser.jsonEscape(sanitizedQuality(source))).append("\",")
             append("\"playable\":").append(source.playable).append(",")
             append("\"current\":").append(source.current)
             append("}")
@@ -206,6 +206,15 @@ internal fun statusJson(snapshot: StatusSnapshot): String {
         append("]")
         append("}")
     }
+}
+
+internal fun sanitizedQuality(source: SourceItem): String {
+    if (!source.playable) return source.quality.ifBlank { "不可用" }
+    return com.balecast.tv.extract.SourceRanker.displayQuality(source)
+}
+
+internal fun sanitizedResolution(resolution: String): String {
+    return if (com.balecast.tv.extract.SourceRanker.isPlaceholderQuality(resolution)) "" else resolution.trim()
 }
 
 internal fun historyJson(items: List<HistoryItem>): String {

@@ -39,7 +39,7 @@ class PageFetcher(
 
     override fun fetch(url: String, context: FetchContext): FetchResult {
         val builder = Request.Builder()
-            .url(url)
+            .url(OnclickEpisodeExtractor.fetchUrl(url))
             .get()
             .header("User-Agent", context.userAgent.ifBlank { HttpClients.CHROME_MOBILE_UA })
             .header("Accept", acceptFor())

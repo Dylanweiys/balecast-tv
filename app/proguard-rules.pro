@@ -4,6 +4,10 @@
 -keepattributes SourceFile, LineNumberTable
 -renamesourcefileattribute SourceFile
 
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # App entry points referenced from the manifest / layouts.
 -keep class com.balecast.tv.BaleCastApp { *; }
 -keep class com.balecast.tv.MainActivity { *; }

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -17,21 +18,48 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.balecast.tv.PlaybackCoordinator
 import com.balecast.tv.extract.HtmlStreamExtractor
+import com.balecast.tv.extract.StreamProbe
+import com.balecast.tv.extract.StreamProber
+import com.balecast.tv.net.HttpClients
+import com.balecast.tv.server.SourceItem
+import okhttp3.Request
+import java.io.ByteArrayInputStream
+import java.nio.charset.Charset
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+data class SniffFound(
+    val candidate: StreamCandidate,
+    val cookie: String?,
+    val sources: List<SourceItem> = emptyList(),
+    val quality: String = "",
+    val sourceName: String = ""
+)
 
 class WebViewSniffer(
     private val host: ViewGroup,
-    private val onFound: (StreamCandidate, String?) -> Unit,
-    private val onFailed: (String) -> Unit
+    private val onFound: (SniffFound) -> Unit,
+    private val onFailed: (String) -> Unit,
+    private val prober: StreamProber = StreamProbe()
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val engine = SnifferEngine()
+    private val probeExecutor = Executors.newSingleThreadExecutor()
+    private val probeGeneration = AtomicInteger(0)
     private var webView: WebView? = null
     private var pageUrl: String = ""
     private var running = false
+    private var probing = false
     private var lastError: String = ""
     private val timeoutTick = Runnable {
         try {
             if (running) handle(engine.onTick(System.currentTimeMillis() + 25_000L))
+        } catch (_: Throwable) {
+        }
+    }
+    private val injectTick = Runnable {
+        try {
+            if (running) injectScripts(webView)
         } catch (_: Throwable) {
         }
     }
@@ -58,7 +86,9 @@ class WebViewSniffer(
         stop(destroy = true)
         pageUrl = url
         running = true
+        probing = false
         lastError = ""
+        probeGeneration.incrementAndGet()
         engine.start(System.currentTimeMillis())
 
         val view = WebView(host.context)
@@ -90,6 +120,8 @@ class WebViewSniffer(
             useWideViewPort = true
             loadWithOverviewMode = true
         }
+
+        view.addJavascriptInterface(AjaxBridge(), LegacyWebViewScripts.BRIDGE_NAME)
 
         view.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
@@ -134,7 +166,7 @@ class WebViewSniffer(
                     val urlStr = WebViewSniffGuard.urlOf(request.url?.toString())
                     val headers = WebViewSniffGuard.headersOf(request.requestHeaders)
                     inspect(urlStr, mimeType = null, requestHeaders = headers)
-                    super.shouldInterceptRequest(view, request)
+                    injectHtmlIfNeeded(request) ?: super.shouldInterceptRequest(view, request)
                 } catch (_: Throwable) {
                     null
                 }
@@ -152,6 +184,7 @@ class WebViewSniffer(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 try {
+                    injectScripts(view)
                     val urlStr = WebViewSniffGuard.urlOf(url)
                     if (urlStr.isNotBlank()) inspect(urlStr, null, emptyMap())
                 } catch (_: Throwable) {
@@ -160,6 +193,7 @@ class WebViewSniffer(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 try {
+                    injectScripts(view)
                     probeDom(view)
                 } catch (_: Throwable) {
                 }
@@ -213,7 +247,9 @@ class WebViewSniffer(
             }
         }
 
+        injectScripts(view)
         view.loadUrl(url)
+        main.post(injectTick)
         main.post(ticker)
         main.postDelayed(timeoutTick, 25_000L)
     }
@@ -221,10 +257,100 @@ class WebViewSniffer(
     fun cancel() {
         if (!running) return
         running = false
+        probing = false
+        probeGeneration.incrementAndGet()
         main.removeCallbacks(ticker)
         main.removeCallbacks(timeoutTick)
         main.removeCallbacks(domProbe)
+        main.removeCallbacks(injectTick)
         stop(destroy = true)
+    }
+
+    private inner class AjaxBridge {
+        @JavascriptInterface
+        fun onAjaxPayload(text: String?, baseUrl: String?) {
+            try {
+                if (!running) return
+                val payload = text.orEmpty()
+                if (payload.isBlank()) return
+                val base = baseUrl.orEmpty().ifBlank { pageUrl }
+                val urls = StreamUrlExtractor.extract(payload, base)
+                if (urls.isEmpty()) {
+                    HtmlStreamExtractor.extractFromJsValue(payload, base)?.let { nested ->
+                        inspect(nested, mimeType = null, requestHeaders = emptyMap())
+                    }
+                    return
+                }
+                val headers = pageHeaders(urls.first())
+                urls.forEach { inspect(it, mimeType = null, requestHeaders = emptyMap()) }
+                main.post {
+                    try {
+                        if (!running) return@post
+                        handle(engine.onBatch(urls, System.currentTimeMillis(), headers))
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun injectScripts(view: WebView?) {
+        if (!running || view == null) return
+        view.evaluateJavascript(LegacyWebViewScripts.BOOTSTRAP_JS, null)
+        main.removeCallbacks(injectTick)
+        main.postDelayed(injectTick, 400L)
+    }
+
+    private fun injectHtmlIfNeeded(request: WebResourceRequest): WebResourceResponse? {
+        if (!request.method.equals("GET", ignoreCase = true)) return null
+        val url = request.url?.toString().orEmpty()
+        if (!WebViewSniffGuard.isHttpOrHttps(url)) return null
+        if (StreamClassifier.isDirectStream(url)) return null
+        val accept = header(request.requestHeaders ?: emptyMap(), "Accept").orEmpty()
+        val looksDocument = request.isForMainFrame ||
+            accept.contains("text/html", ignoreCase = true) ||
+            url.substringBefore('?').let { path ->
+                path.endsWith(".html", true) || path.endsWith(".htm", true) || path.endsWith(".php", true) ||
+                    !path.substringAfterLast('/').contains('.')
+            }
+        if (!looksDocument) return null
+        val fetched = fetchHtml(url, request.requestHeaders ?: emptyMap()) ?: return null
+        if (fetched.redirected) return null
+        if (!LegacyWebViewScripts.looksLikeHtml(fetched.contentType, fetched.body.take(256))) return null
+        val injected = LegacyWebViewScripts.injectIntoHtml(fetched.body)
+        val mime = fetched.contentType?.substringBefore(';')?.trim().orEmpty().ifBlank { "text/html" }
+        val encoding = fetched.charset.ifBlank { "utf-8" }
+        return WebResourceResponse(mime, encoding, ByteArrayInputStream(injected.toByteArray(Charset.forName(encodingSafe(encoding)))))
+    }
+
+    private fun fetchHtml(url: String, requestHeaders: Map<String, String>): FetchedHtml? {
+        val builder = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", header(requestHeaders, "User-Agent") ?: PlaybackCoordinator.DEFAULT_UA)
+            .header("Accept", header(requestHeaders, "Accept") ?: "text/html,application/xhtml+xml,*/*")
+        header(requestHeaders, "Referer")?.let { builder.header("Referer", it) }
+        cookieFor(url)?.let { builder.header("Cookie", it) }
+        return try {
+            HttpClients.html().newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
+                val contentType = response.header("Content-Type")
+                val charset = contentType?.substringAfter("charset=", missingDelimiterValue = "")
+                    ?.substringBefore(';')
+                    ?.trim()
+                    .orEmpty()
+                FetchedHtml(
+                    body = body,
+                    contentType = contentType,
+                    charset = charset,
+                    redirected = response.request.url.toString() != url
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun probeDom(view: WebView?) {
@@ -233,6 +359,10 @@ class WebViewSniffer(
             try {
                 if (!running) return@evaluateJavascript
                 val value = unwrapJs(raw)
+                val extracted = StreamUrlExtractor.extract(value, pageUrl)
+                if (extracted.isNotEmpty()) {
+                    extracted.forEach { inspect(it, mimeType = null, requestHeaders = emptyMap()) }
+                }
                 val stream = HtmlStreamExtractor.extractFromJsValue(value, pageUrl)
                 if (!stream.isNullOrBlank()) {
                     inspect(stream, mimeType = null, requestHeaders = emptyMap())
@@ -257,13 +387,11 @@ class WebViewSniffer(
                 return
             }
         }
-        val headers = CapturedHeaders(
-            referer = header(headersMap, "Referer")
-                ?: (PlaybackCoordinator.originOf(pageUrl)?.plus("/") ?: pageUrl),
-            origin = header(headersMap, "Origin") ?: PlaybackCoordinator.originOf(pageUrl),
-            userAgent = header(headersMap, "User-Agent") ?: PlaybackCoordinator.DEFAULT_UA,
-            cookie = cookieFor(safeUrl)
-        )
+        val nestedUrls = StreamUrlExtractor.extract(safeUrl, pageUrl)
+        nestedUrls.filter { it != safeUrl }.forEach { nested ->
+            inspect(nested, mimeType, headersMap)
+        }
+        val headers = pageHeaders(safeUrl, headersMap)
         val decision = engine.onResource(safeUrl, mimeType, System.currentTimeMillis(), headers)
         main.post {
             try {
@@ -276,26 +404,82 @@ class WebViewSniffer(
     private fun handle(decision: SnifferDecision) {
         if (!running) return
         when (decision) {
-            is SnifferDecision.Play -> {
-                running = false
-                main.removeCallbacks(ticker)
-                main.removeCallbacks(timeoutTick)
-                main.removeCallbacks(domProbe)
-                val cookie = cookieFor(decision.candidate.url) ?: cookieFor(pageUrl)
-                stop(destroy = true)
-                onFound(decision.candidate, cookie)
-            }
-            SnifferDecision.Timeout -> {
-                running = false
-                main.removeCallbacks(ticker)
-                main.removeCallbacks(timeoutTick)
-                main.removeCallbacks(domProbe)
-                stop(destroy = true)
-                val detail = lastError.ifBlank { "25 秒内未找到可播放的视频流" }
-                onFailed("解析超时：$detail")
-            }
+            is SnifferDecision.Probe -> startProbe(decision.candidates)
+            is SnifferDecision.Play -> finishPlay(
+                SniffFound(
+                    candidate = decision.candidate,
+                    cookie = cookieFor(decision.candidate.url) ?: cookieFor(pageUrl)
+                )
+            )
+            SnifferDecision.Timeout -> finishTimeout()
             SnifferDecision.Continue, SnifferDecision.Ignored -> Unit
         }
+    }
+
+    private fun startProbe(candidates: List<StreamCandidate>) {
+        if (!running || probing || candidates.isEmpty()) return
+        probing = true
+        engine.markProbing()
+        val generation = probeGeneration.incrementAndGet()
+        probeExecutor.execute {
+            val results = try {
+                SniffCandidateSelector.probeAll(candidates, prober)
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            main.post {
+                try {
+                    if (!running || generation != probeGeneration.get()) return@post
+                    probing = false
+                    val selection = SniffCandidateSelector.fromResults(candidates, results)
+                    val chosen = selection.selected
+                    if (chosen != null) {
+                        engine.onProbeSucceeded()
+                        val cookie = cookieFor(chosen.url) ?: cookieFor(pageUrl)
+                        finishPlay(
+                            SniffFound(
+                                candidate = chosen.copy(
+                                    headers = chosen.headers.copy(cookie = cookie ?: chosen.headers.cookie)
+                                ),
+                                cookie = cookie,
+                                sources = selection.sources,
+                                quality = selection.quality,
+                                sourceName = selection.sourceName
+                            )
+                        )
+                    } else {
+                        handle(engine.onProbeFailed(candidates.map { it.url }, System.currentTimeMillis()))
+                    }
+                } catch (_: Throwable) {
+                    probing = false
+                }
+            }
+        }
+    }
+
+    private fun finishPlay(found: SniffFound) {
+        running = false
+        probing = false
+        probeGeneration.incrementAndGet()
+        main.removeCallbacks(ticker)
+        main.removeCallbacks(timeoutTick)
+        main.removeCallbacks(domProbe)
+        main.removeCallbacks(injectTick)
+        stop(destroy = true)
+        onFound(found)
+    }
+
+    private fun finishTimeout() {
+        running = false
+        probing = false
+        probeGeneration.incrementAndGet()
+        main.removeCallbacks(ticker)
+        main.removeCallbacks(timeoutTick)
+        main.removeCallbacks(domProbe)
+        main.removeCallbacks(injectTick)
+        stop(destroy = true)
+        val detail = lastError.ifBlank { "25 秒内未找到可播放的视频流" }
+        onFailed("解析超时：$detail")
     }
 
     private fun stop(destroy: Boolean) {
@@ -305,6 +489,7 @@ class WebViewSniffer(
             view.onPause()
             view.pauseTimers()
             view.loadUrl("about:blank")
+            view.removeJavascriptInterface(LegacyWebViewScripts.BRIDGE_NAME)
             view.webViewClient = WebViewClient()
             view.webChromeClient = null
             host.removeView(view)
@@ -315,6 +500,16 @@ class WebViewSniffer(
         } catch (_: Throwable) {
         }
         webView = null
+    }
+
+    private fun pageHeaders(url: String, headersMap: Map<String, String> = emptyMap()): CapturedHeaders {
+        return CapturedHeaders(
+            referer = header(headersMap, "Referer")
+                ?: (PlaybackCoordinator.originOf(pageUrl)?.plus("/") ?: pageUrl),
+            origin = header(headersMap, "Origin") ?: PlaybackCoordinator.originOf(pageUrl),
+            userAgent = header(headersMap, "User-Agent") ?: PlaybackCoordinator.DEFAULT_UA,
+            cookie = cookieFor(url) ?: cookieFor(pageUrl)
+        )
     }
 
     private fun cookieFor(url: String): String? {
@@ -341,6 +536,22 @@ class WebViewSniffer(
         }
         return value
     }
+
+    private fun encodingSafe(encoding: String): String {
+        return try {
+            Charset.forName(encoding)
+            encoding
+        } catch (_: Exception) {
+            "utf-8"
+        }
+    }
+
+    private data class FetchedHtml(
+        val body: String,
+        val contentType: String?,
+        val charset: String,
+        val redirected: Boolean
+    )
 
     companion object {
         private const val PROBE_JS = """

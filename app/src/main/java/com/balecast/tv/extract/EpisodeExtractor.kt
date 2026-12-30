@@ -23,7 +23,10 @@ data class EpisodePlaylist(
         }
 
         fun normalize(url: String): String {
-            return url.trim().substringBefore('#').trimEnd('/').lowercase()
+            val trimmed = url.trim()
+            val base = trimmed.substringBefore('#').trimEnd('/').lowercase()
+            val slug = OnclickEpisodeExtractor.slugOf(trimmed)
+            return if (slug.isBlank()) base else "$base#${OnclickEpisodeExtractor.HASH_KEY}=${slug.lowercase()}"
         }
     }
 }
@@ -81,8 +84,9 @@ object EpisodeExtractor {
         }
         generic.matchEntire(path)?.let { match ->
             val prefix = match.groupValues[1]
+            val digits = match.groupValues[2]
             val suffix = match.groupValues[3]
-            if (prefix.isNotBlank()) {
+            if (prefix.isNotBlank() && digits.length < 5 && !prefix.contains("/vod/", ignoreCase = true)) {
                 val siblings = filterByPrefix(links, prefix, suffix)
                 if (siblings.size > 1) return siblings
             }
@@ -100,6 +104,7 @@ object EpisodeExtractor {
                 return@mapNotNull null
             }
             val middle = path.substring(prefix.length, path.length - suffix.length)
+            if (middle.length >= 5) return@mapNotNull null
             val episode = middle.toIntOrNull() ?: return@mapNotNull null
             item.copy(title = item.title.ifBlank { episode.toString().padStart(2, '0') }) to episode
         }.sortedBy { it.second }
@@ -189,7 +194,7 @@ object EpisodeExtractor {
 
     private fun guessTitle(url: String): String {
         val path = pathOf(url)
-        val digits = Regex("""(\d+)(?:\.html?)?$""").find(path)?.groupValues?.getOrNull(1)
-        return digits?.padStart(2, '0') ?: path.substringAfterLast('/')
+        val segment = path.substringAfterLast('/')
+        return if (segment.all { it.isDigit() } && segment.length >= 5) "" else segment
     }
 }

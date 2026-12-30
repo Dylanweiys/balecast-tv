@@ -6,6 +6,8 @@ import com.balecast.tv.sniff.CapturedHeaders
 import org.json.JSONArray
 import org.json.JSONObject
 
+const val CACHE_SCHEMA_VERSION = 2
+
 data class StreamCacheRecord(
     val pageUrl: String,
     val streamUrl: String,
@@ -28,18 +30,18 @@ class MemoryStreamCacheStore : StreamCacheStore {
     private val records = LinkedHashMap<String, StreamCacheRecord>()
 
     @Synchronized
-    override fun get(pageUrl: String): StreamCacheRecord? = records[ResumePolicy.normalize(pageUrl)]
+    override fun get(pageUrl: String): StreamCacheRecord? = records[cacheKey(pageUrl)]
 
     @Synchronized
     override fun save(record: StreamCacheRecord) {
-        val key = ResumePolicy.normalize(record.pageUrl)
+        val key = cacheKey(record.pageUrl)
         if (key.isBlank() || record.streamUrl.isBlank()) return
         records[key] = record
     }
 
     @Synchronized
     override fun clear(pageUrl: String) {
-        records.remove(ResumePolicy.normalize(pageUrl))
+        records.remove(cacheKey(pageUrl))
     }
 
     @Synchronized
@@ -57,23 +59,32 @@ class MemoryStreamCacheStore : StreamCacheStore {
     }
 }
 
+internal fun cacheKey(pageUrl: String): String {
+    return com.balecast.tv.extract.EpisodePlaylist.normalize(pageUrl)
+}
+
 object StreamCacheCodec {
     fun encode(records: List<StreamCacheRecord>): String {
-        val root = JSONObject()
+        val items = JSONObject()
         records.forEach { record ->
-            root.put(ResumePolicy.normalize(record.pageUrl), toJson(record))
+            items.put(cacheKey(record.pageUrl), toJson(record))
         }
-        return root.toString()
+        return JSONObject()
+            .put("schemaVersion", CACHE_SCHEMA_VERSION)
+            .put("records", items)
+            .toString()
     }
 
     fun decode(raw: String): List<StreamCacheRecord> {
         return try {
             val root = JSONObject(raw.ifBlank { "{}" })
+            if (root.optInt("schemaVersion", 0) < CACHE_SCHEMA_VERSION) return emptyList()
+            val items = root.optJSONObject("records") ?: return emptyList()
             buildList {
-                val keys = root.keys()
+                val keys = items.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
-                    fromJson(root.getJSONObject(key), key)?.let { add(it) }
+                    fromJson(items.getJSONObject(key), key)?.let { add(it) }
                 }
             }
         } catch (_: Exception) {

@@ -89,7 +89,7 @@ class OlevodSiteExtractor(
                 }
                 item.copy(
                     playable = true,
-                    quality = quality.label.ifBlank { "可播放" },
+                    quality = quality.label,
                     width = quality.width,
                     height = quality.height,
                     bandwidth = quality.bandwidth,

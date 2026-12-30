@@ -7,7 +7,12 @@ class PrefsStreamCacheStore(context: Context) : StreamCacheStore {
     private val memory = MemoryStreamCacheStore()
 
     init {
-        memory.replaceAll(StreamCacheCodec.decode(prefs.getString(KEY, "{}") ?: "{}"))
+        val raw = prefs.getString(KEY, "{}") ?: "{}"
+        val decoded = StreamCacheCodec.decode(raw)
+        memory.replaceAll(decoded)
+        if (decoded.isEmpty() && raw.isNotBlank() && raw != "{}") {
+            persist()
+        }
     }
 
     @Synchronized

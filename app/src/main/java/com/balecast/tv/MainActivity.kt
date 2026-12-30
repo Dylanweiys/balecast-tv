@@ -17,6 +17,7 @@ import com.balecast.tv.extract.PageResolver
 import com.balecast.tv.extract.ResolveResult
 import com.balecast.tv.net.NetworkUtils
 import com.balecast.tv.net.ResolveSession
+import com.balecast.tv.player.PlaybackLaunchGuard
 import com.balecast.tv.player.PlayerActivity
 import com.balecast.tv.qr.QrBitmaps
 import com.balecast.tv.server.HistoryItem
@@ -231,13 +232,26 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         sniffer?.cancel()
         sniffer = WebViewSniffer(
             host = hiddenHost,
-            onFound = { candidate, cookie ->
+            onFound = { found ->
                 val req = currentRequest ?: return@WebViewSniffer
                 hideLoading()
                 sniffer = null
-                BaleCastApp.instance.coordinator.onStreamFound(req, candidate, cookie)
+                if (found.sources.isNotEmpty()) {
+                    BaleCastApp.instance.coordinator.applySniffedSources(
+                        req.pageUrl,
+                        found.sources,
+                        found.candidate.url,
+                        found.sourceName,
+                        found.quality
+                    )
+                }
+                BaleCastApp.instance.coordinator.onStreamFound(req, found.candidate, found.cookie)
             },
             onFailed = { reason ->
+                if (BaleCastApp.instance.coordinator.status().status != PlaybackStatus.SNIFFING) {
+                    sniffer = null
+                    return@WebViewSniffer
+                }
                 hideLoading()
                 sniffer = null
                 val combined = if (stage1Detail.isBlank()) reason else "$reason；$stage1Detail"
@@ -252,6 +266,10 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
         hideError()
         sniffer?.cancel()
         sniffer = null
+        if (!PlaybackLaunchGuard.shouldStartPlayerActivity(PlayerActivity.isRunning)) {
+            reloadHistory()
+            return
+        }
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_STREAM, stream.streamUrl)
             putExtra(PlayerActivity.EXTRA_PAGE, stream.pageUrl)
@@ -267,15 +285,13 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     override fun onStopPlayback() {
-        resolveGeneration.incrementAndGet()
-        ResolveSession.cancelAll()
-        resolveJob?.cancel(true)
-        sniffer?.cancel()
-        sniffer = null
-        hideLoading()
+        cancelActiveResolve()
     }
 
     override fun onStateChanged(snapshot: StatusSnapshot) {
+        if (snapshot.status == PlaybackStatus.IDLE) {
+            cancelActiveResolve()
+        }
         renderStatus(snapshot)
         reloadHistory()
         if (snapshot.status != PlaybackStatus.SNIFFING) {
@@ -400,10 +416,22 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
             }
             PlaybackStatus.ERROR -> {
                 hideLoading()
-                if (!PlayerActivity.isRunning) showError()
+                if (!PlayerActivity.isRunning && BaleCastApp.instance.coordinator.status().status == PlaybackStatus.ERROR) {
+                    showError()
+                }
             }
             else -> hideError()
         }
+    }
+
+    private fun cancelActiveResolve() {
+        resolveGeneration.incrementAndGet()
+        ResolveSession.cancelAll()
+        resolveJob?.cancel(true)
+        sniffer?.cancel()
+        sniffer = null
+        hideLoading()
+        hideError()
     }
 
     private fun showLoading() {

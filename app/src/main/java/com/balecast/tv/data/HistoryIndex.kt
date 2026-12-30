@@ -22,7 +22,10 @@ object HistoryIndex {
     fun migrate(items: List<HistoryItem>): List<HistoryItem> {
         val keyed = items.map { item ->
             val key = item.seriesKey.ifBlank { SeriesKeys.infer(item.url) }
-            item.copy(seriesKey = key)
+            item.copy(
+                seriesKey = key,
+                episodeLabel = EpisodeLabel.heal(item.episodeLabel)
+            )
         }
         val groups = LinkedHashMap<String, MutableList<HistoryItem>>()
         keyed.forEach { item ->
@@ -49,7 +52,7 @@ object HistoryIndex {
             else -> false
         }
         val title = pickTitle(write, match, customTitle)
-        val episodeLabel = write.episodeLabel.ifBlank { match?.episodeLabel.orEmpty() }
+        val episodeLabel = EpisodeLabel.sanitize(write.episodeLabel)
         val positionMs = if (write.positionMs > 0L) write.positionMs else match?.positionMs ?: 0L
         val durationMs = if (write.durationMs > 0L) write.durationMs else match?.durationMs ?: 0L
         val nextItem = HistoryItem(
@@ -83,19 +86,21 @@ object HistoryIndex {
     ): List<HistoryItem> {
         if (title.isBlank() && seriesTitle.isBlank()) return items
         val key = SeriesKeys.infer(url)
+        val related = setOf(SeriesKeys.normalizeUrl(url))
         return migrate(items).map { item ->
-            if (!matches(item, url, item.seriesKey.ifBlank { key }, setOf(SeriesKeys.normalizeUrl(url)))) {
+            if (!matches(item, url, key, related)) {
                 item
             } else if (item.customTitle && !customTitle) {
-                item.copy(episodeLabel = episodeLabel.ifBlank { item.episodeLabel })
+                item.copy(episodeLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel }))
             } else {
                 val nextCustom = customTitle || item.customTitle
+                val nextLabel = EpisodeLabel.sanitize(episodeLabel.ifBlank { item.episodeLabel })
                 val nextTitle = pickTitle(
                     HistoryWrite(
                         title = title,
                         url = url,
                         seriesTitle = seriesTitle,
-                        episodeLabel = episodeLabel.ifBlank { item.episodeLabel },
+                        episodeLabel = nextLabel,
                         customTitle = nextCustom
                     ),
                     item,
@@ -103,7 +108,7 @@ object HistoryIndex {
                 )
                 item.copy(
                     title = nextTitle,
-                    episodeLabel = episodeLabel.ifBlank { item.episodeLabel },
+                    episodeLabel = nextLabel,
                     customTitle = nextCustom
                 )
             }

@@ -3,6 +3,7 @@ package com.balecast.tv.player
 import android.content.Context
 import com.balecast.tv.R
 import com.balecast.tv.extract.QualityInfo
+import com.balecast.tv.extract.SourceRanker
 import com.balecast.tv.server.SourceItem
 
 object SourceLabels {
@@ -21,26 +22,36 @@ object SourceLabels {
         return trimmed
     }
 
-    fun qualityLabel(context: Context, source: SourceItem): String {
-        if (!source.playable && !source.current) {
-            return context.getString(R.string.source_unavailable)
-        }
+    fun resolvedQuality(source: SourceItem): String {
         if (source.width > 0 || source.height > 0) {
             val measured = QualityInfo.labelOf(source.width, source.height)
             if (measured.isNotBlank()) return measured
         }
-        if (source.quality.isNotBlank() && source.quality != "不可用" && source.quality != "可播放") {
-            return source.quality
+        val quality = source.quality.trim()
+        if (quality.isNotBlank() && quality != "不可用" && !SourceRanker.isPlaceholderQuality(quality)) {
+            return quality
         }
-        return if (source.playable || source.current) {
-            context.getString(R.string.source_playable)
+        return ""
+    }
+
+    fun formatPill(name: String, quality: String): String {
+        val cleanQuality = quality.trim()
+        return if (cleanQuality.isBlank() || SourceRanker.isPlaceholderQuality(cleanQuality)) {
+            name
         } else {
-            context.getString(R.string.source_unavailable)
+            "$name · $cleanQuality"
         }
     }
 
+    fun qualityLabel(context: Context, source: SourceItem): String {
+        if (!source.playable && !source.current) {
+            return context.getString(R.string.source_unavailable)
+        }
+        return resolvedQuality(source)
+    }
+
     fun pill(context: Context, source: SourceItem, index: Int): String {
-        return displayName(context, source.name, index) + " · " + qualityLabel(context, source)
+        return formatPill(displayName(context, source.name, index), qualityLabel(context, source))
     }
 
     fun currentPill(context: Context, sources: List<SourceItem>, sourceName: String, resolution: String): String {
@@ -48,10 +59,10 @@ object SourceLabels {
         val current = sources.getOrNull(index)
         val name = displayName(context, current?.name ?: sourceName, index)
         val quality = when {
-            resolution.isNotBlank() -> resolution
+            resolution.isNotBlank() && !SourceRanker.isPlaceholderQuality(resolution) -> resolution
             current != null -> qualityLabel(context, current)
             else -> ""
         }
-        return if (quality.isBlank()) name else "$name · $quality"
+        return formatPill(name, quality)
     }
 }

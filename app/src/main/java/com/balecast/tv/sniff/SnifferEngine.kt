@@ -15,35 +15,46 @@ data class StreamCandidate(
 
 sealed class SnifferDecision {
     data object Continue : SnifferDecision()
+    data class Probe(val candidates: List<StreamCandidate>) : SnifferDecision()
     data class Play(val candidate: StreamCandidate) : SnifferDecision()
     data object Timeout : SnifferDecision()
     data object Ignored : SnifferDecision()
 }
 
 class SnifferEngine(
-    private val mp4GraceMs: Long = 1_500L,
-    private val timeoutMs: Long = 25_000L
+    private val timeoutMs: Long = 25_000L,
+    private val settleMs: Long = 700L,
+    private val batchSettleMs: Long = 280L,
+    private val maxCollectMs: Long = 1_200L
 ) {
     private var startedAt: Long = 0L
-    private var pendingProgressive: StreamCandidate? = null
-    private var pendingAt: Long = 0L
+    private var firstCandidateAt: Long = 0L
+    private var lastCandidateAt: Long = 0L
     private var finished: Boolean = false
+    private var probing: Boolean = false
+    private var sawBatch: Boolean = false
     private val seen = LinkedHashSet<String>()
+    private val pool = LinkedHashMap<String, StreamCandidate>()
+    private val failed = LinkedHashSet<String>()
 
     @Synchronized
     fun start(nowMs: Long) {
         startedAt = nowMs
-        pendingProgressive = null
-        pendingAt = 0L
+        firstCandidateAt = 0L
+        lastCandidateAt = 0L
         finished = false
+        probing = false
+        sawBatch = false
         seen.clear()
+        pool.clear()
+        failed.clear()
     }
 
     @Synchronized
     fun isFinished(): Boolean = finished
 
     @Synchronized
-    fun pendingCandidate(): StreamCandidate? = pendingProgressive
+    fun pendingCandidates(): List<StreamCandidate> = unfailed()
 
     @Synchronized
     fun onResource(
@@ -54,64 +65,110 @@ class SnifferEngine(
         contentLength: Long? = null
     ): SnifferDecision {
         if (finished) return SnifferDecision.Ignored
-        if (nowMs - startedAt >= timeoutMs) {
-            return finishTimeoutOrPending()
+        if (timedOut(nowMs) && !probing) return timeoutOrProbe()
+        addCandidate(url, mimeType, nowMs, headers, contentLength)
+        return maybeProbe(nowMs)
+    }
+
+    @Synchronized
+    fun onBatch(
+        urls: List<String>,
+        nowMs: Long,
+        headers: CapturedHeaders = CapturedHeaders()
+    ): SnifferDecision {
+        if (finished) return SnifferDecision.Ignored
+        if (timedOut(nowMs) && !probing) return timeoutOrProbe()
+        var added = 0
+        urls.forEach { url ->
+            if (addCandidate(url, mimeType = null, nowMs, headers, contentLength = null)) added++
         }
-        val trimmed = url.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
-            return SnifferDecision.Continue
-        }
-        if (!seen.add(trimmed)) {
-            return maybeFlushPending(nowMs)
-        }
-        if (AdFilter.shouldReject(trimmed, contentLength)) {
-            return maybeFlushPending(nowMs)
-        }
-        val kind = StreamClassifier.classify(trimmed, mimeType)
-        return when (kind) {
-            StreamKind.HLS -> finishPlay(StreamCandidate(trimmed, StreamKind.HLS, headers))
-            StreamKind.DASH -> finishPlay(StreamCandidate(trimmed, StreamKind.DASH, headers))
-            StreamKind.PROGRESSIVE -> {
-                if (pendingProgressive == null) {
-                    pendingProgressive = StreamCandidate(trimmed, StreamKind.PROGRESSIVE, headers)
-                    pendingAt = nowMs
-                }
-                maybeFlushPending(nowMs)
-            }
-            StreamKind.UNKNOWN -> maybeFlushPending(nowMs)
-        }
+        if (urls.size >= 2 || added >= 2) sawBatch = true
+        return maybeProbe(nowMs)
     }
 
     @Synchronized
     fun onTick(nowMs: Long): SnifferDecision {
         if (finished) return SnifferDecision.Ignored
-        if (nowMs - startedAt >= timeoutMs) {
-            return finishTimeoutOrPending()
-        }
-        return maybeFlushPending(nowMs)
+        if (timedOut(nowMs) && !probing) return timeoutOrProbe()
+        return maybeProbe(nowMs)
     }
 
-    private fun maybeFlushPending(nowMs: Long): SnifferDecision {
-        val pending = pendingProgressive ?: return SnifferDecision.Continue
-        return if (nowMs - pendingAt >= mp4GraceMs) {
-            finishPlay(pending)
+    @Synchronized
+    fun markProbing() {
+        probing = true
+    }
+
+    @Synchronized
+    fun onProbeFailed(urls: Collection<String>, nowMs: Long): SnifferDecision {
+        probing = false
+        urls.forEach { failed.add(it) }
+        if (timedOut(nowMs)) return timeoutOrProbe()
+        val remaining = unfailed()
+        if (remaining.isNotEmpty()) {
+            lastCandidateAt = nowMs
+            if (firstCandidateAt == 0L) firstCandidateAt = nowMs
+        }
+        return maybeProbe(nowMs)
+    }
+
+    @Synchronized
+    fun onProbeSucceeded() {
+        probing = false
+        finished = true
+    }
+
+    private fun addCandidate(
+        url: String,
+        mimeType: String?,
+        nowMs: Long,
+        headers: CapturedHeaders,
+        contentLength: Long?
+    ): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+            return false
+        }
+        if (!seen.add(trimmed)) return false
+        if (AdFilter.shouldReject(trimmed, contentLength) || StreamUrlExtractor.isObviousNonStream(trimmed)) {
+            return false
+        }
+        val kind = StreamClassifier.classify(trimmed, mimeType)
+        if (kind == StreamKind.UNKNOWN) return false
+        pool[trimmed] = StreamCandidate(trimmed, kind, headers)
+        if (firstCandidateAt == 0L) firstCandidateAt = nowMs
+        lastCandidateAt = nowMs
+        return true
+    }
+
+    private fun maybeProbe(nowMs: Long): SnifferDecision {
+        if (probing) return SnifferDecision.Continue
+        val pending = unfailed()
+        if (pending.isEmpty()) return SnifferDecision.Continue
+        val wait = if (sawBatch || pending.size >= 2) batchSettleMs else settleMs
+        val settled = nowMs - lastCandidateAt >= wait
+        val collectedLongEnough = firstCandidateAt > 0L && nowMs - firstCandidateAt >= maxCollectMs
+        return if (settled || collectedLongEnough) {
+            probing = true
+            SnifferDecision.Probe(pending)
         } else {
             SnifferDecision.Continue
         }
     }
 
-    private fun finishTimeoutOrPending(): SnifferDecision {
-        val pending = pendingProgressive
-        return if (pending != null) {
-            finishPlay(pending)
+    private fun timeoutOrProbe(): SnifferDecision {
+        val pending = unfailed()
+        return if (pending.isNotEmpty()) {
+            probing = true
+            SnifferDecision.Probe(pending)
         } else {
             finished = true
             SnifferDecision.Timeout
         }
     }
 
-    private fun finishPlay(candidate: StreamCandidate): SnifferDecision {
-        finished = true
-        return SnifferDecision.Play(candidate)
+    private fun unfailed(): List<StreamCandidate> {
+        return pool.values.filter { it.url !in failed }
     }
+
+    private fun timedOut(nowMs: Long): Boolean = nowMs - startedAt >= timeoutMs
 }

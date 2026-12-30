@@ -173,6 +173,20 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        val incomingStream = intent.getStringExtra(EXTRA_STREAM).orEmpty()
+        val incomingPage = intent.getStringExtra(EXTRA_PAGE).orEmpty()
+        if (!PlaybackLaunchGuard.shouldRestartPlayback(
+                playerLive = player != null,
+                activeStreamUrl = streamUrl,
+                activePageUrl = pageUrl,
+                incomingStreamUrl = incomingStream,
+                incomingPageUrl = incomingPage
+            )
+        ) {
+            setIntent(intent)
+            refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
+            return
+        }
         saveCurrentProgress()
         setIntent(intent)
         bindFromIntent()
@@ -606,7 +620,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun finishCleanly() {
         saveCurrentProgress()
         releasePlayer()
-        BaleCastApp.instance.coordinator.markIdle()
+        val coordinator = BaleCastApp.instance.coordinator
+        val sniffing = loadingOverlay.visibility == View.VISIBLE ||
+            coordinator.status().status == PlaybackStatus.SNIFFING
+        if (sniffing) {
+            coordinator.onSniffCancelled()
+        } else {
+            coordinator.markIdle()
+        }
         finish()
     }
 

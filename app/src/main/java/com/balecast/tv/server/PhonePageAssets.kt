@@ -215,11 +215,18 @@ object PhonePageAssets {
       if (label && title.indexOf(label) < 0) return title + " · " + label;
       return title;
     }
+    function isPlaceholderQuality(quality) {
+      const value = String(quality || "").trim();
+      if (!value) return true;
+      return /^(?:可播放|Playable|再生可能|재생 가능|Reproducible)$/i.test(value);
+    }
     function sourceText(src, idx) {
       const raw = String(src.name || "").trim();
       const generic = /^(?:线路|默认线路|source|fuente|ソース|소스)\s*(\d+)?$/i.exec(raw);
       const name = (!raw || generic) ? (t("sourcePrefix") + " " + ((generic && generic[1]) || (idx + 1))) : raw;
-      const quality = src.playable ? (src.quality || t("playable")) : t("unavailable");
+      if (!src.playable) return name + " · " + t("unavailable");
+      const quality = String(src.quality || "").trim();
+      if (isPlaceholderQuality(quality)) return name;
       return name + " · " + quality;
     }
     function escapeHtml(s) {

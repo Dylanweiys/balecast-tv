@@ -92,6 +92,7 @@ class M3u8AdFilterTest {
 
     @Test
     fun proxyRenderFallsBackWhenFetchFails() {
+        M3u8Proxy.clearCache()
         val session = M3u8ProxySession(
             "https://cdn.example.com/hls/index.m3u8",
             PlaybackHeaders(referer = "https://www.example.com/")

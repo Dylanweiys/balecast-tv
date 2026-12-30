@@ -15,7 +15,17 @@ data class M3u8ProxySession(
 )
 
 object M3u8Proxy {
+    const val CACHE_TTL_MS = 45_000L
+    const val CACHE_MAX_ENTRIES = 32
+
     private val sessions = ConcurrentHashMap<String, M3u8ProxySession>()
+    private val playlistCache = object : LinkedHashMap<String, CachedPlaylist>(CACHE_MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPlaylist>?): Boolean {
+            return size > CACHE_MAX_ENTRIES
+        }
+    }
+    @Volatile
+    internal var clock: () -> Long = { System.currentTimeMillis() }
 
     fun playbackUrl(streamUrl: String, headers: PlaybackHeaders, port: Int = LanServerService.port): String {
         if (!StreamClassifier.looksLikeHls(streamUrl) && !streamUrl.contains(".m3u8", ignoreCase = true)) {
@@ -56,6 +66,8 @@ object M3u8Proxy {
     }
 
     fun render(session: M3u8ProxySession, fetchPlaylist: (String, PlaybackHeaders) -> String? = ::fetchRemote): String? {
+        val key = cacheKey(session)
+        cachedPlaylist(key)?.let { return it }
         val body = try {
             fetchPlaylist(session.streamUrl, session.headers)
         } catch (_: Exception) {
@@ -68,6 +80,7 @@ object M3u8Proxy {
         } else {
             filtered.playlist
         }
+        storePlaylist(key, playlist)
         return playlist
     }
 
@@ -104,7 +117,54 @@ object M3u8Proxy {
         }
     }
 
+    internal fun cacheKey(session: M3u8ProxySession): String {
+        val normalized = session.streamUrl.trim().substringBefore('#')
+        val headers = session.headers
+        return listOf(
+            normalized,
+            headers.referer,
+            headers.origin,
+            headers.userAgent,
+            headers.cookie
+        ).joinToString("|")
+    }
+
+    internal fun clearCache() {
+        synchronized(playlistCache) {
+            playlistCache.clear()
+        }
+    }
+
+    internal fun cacheSize(): Int {
+        synchronized(playlistCache) {
+            return playlistCache.size
+        }
+    }
+
+    private fun cachedPlaylist(key: String): String? {
+        val now = clock()
+        synchronized(playlistCache) {
+            val entry = playlistCache[key] ?: return null
+            if (now - entry.storedAtMs >= CACHE_TTL_MS) {
+                playlistCache.remove(key)
+                return null
+            }
+            return entry.playlist
+        }
+    }
+
+    private fun storePlaylist(key: String, playlist: String) {
+        synchronized(playlistCache) {
+            playlistCache[key] = CachedPlaylist(playlist, clock())
+        }
+    }
+
     private fun encode(value: String): String {
         return URLEncoder.encode(value, StandardCharsets.UTF_8.name())
     }
+
+    private data class CachedPlaylist(
+        val playlist: String,
+        val storedAtMs: Long
+    )
 }
