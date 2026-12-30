@@ -35,9 +35,12 @@ object AjaxEpisodeExtractor {
         val root = parseRoot(payload) ?: return EpisodePlaylist()
         val arrays = ArrayList<JSONArray>()
         collectArrays(root, arrays, depth = 0)
-        val best = arrays.mapNotNull { array -> parseEpisodeArray(array, pageUrl, requestUrl) }
-            .maxByOrNull { it.size }
-            ?: return EpisodePlaylist()
+        val candidates = ArrayList<List<EpisodeItem>>()
+        arrays.forEach { array ->
+            parseEpisodeArray(array, pageUrl, requestUrl)?.let { candidates.add(it) }
+            mergeGroupedEpisodeArrays(array, pageUrl, requestUrl)?.let { candidates.add(it) }
+        }
+        val best = candidates.maxByOrNull { it.size } ?: return EpisodePlaylist()
         if (best.size < 2) return EpisodePlaylist()
         val currentKey = activeEpisodeKey.ifBlank { episodeKeyFromUrl(pageUrl) }
         val currentIndex = indexOfEpisode(best, pageUrl, currentKey)
@@ -97,6 +100,10 @@ object AjaxEpisodeExtractor {
         return ""
     }
 
+    fun preferLarger(current: EpisodePlaylist, incoming: EpisodePlaylist): EpisodePlaylist {
+        return if (incoming.episodes.size > current.episodes.size) incoming else current
+    }
+
     fun stripEpisodeQuery(url: String): String {
         val trimmed = url.trim()
         val hash = if (trimmed.contains('#')) "#${trimmed.substringAfter('#')}" else ""
@@ -125,7 +132,58 @@ object AjaxEpisodeExtractor {
         val parsed = objects.mapNotNull { item -> parseEpisodeItem(item, pageUrl, requestUrl) }
         if (parsed.size < 2) return null
         if (parsed.size * 5 < objects.size * 4) return null
-        return parsed
+        val deduped = dedupeByUrl(parsed)
+        if (deduped.size < 2) return null
+        if (deduped.map { it.title }.distinct().size < 2) return null
+        return deduped
+    }
+
+    private fun mergeGroupedEpisodeArrays(
+        array: JSONArray,
+        pageUrl: String,
+        requestUrl: String
+    ): List<EpisodeItem>? {
+        val merged = ArrayList<EpisodeItem>()
+        var groups = 0
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val child = childEpisodeArray(obj, pageUrl, requestUrl) ?: continue
+            groups++
+            merged.addAll(child)
+        }
+        if (groups < 2) return null
+        val deduped = dedupeByUrl(merged)
+        if (deduped.size < 2) return null
+        if (deduped.map { it.title }.distinct().size < 2) return null
+        return deduped
+    }
+
+    private fun childEpisodeArray(
+        obj: JSONObject,
+        pageUrl: String,
+        requestUrl: String
+    ): List<EpisodeItem>? {
+        val arrays = ArrayList<JSONArray>()
+        LIST_KEYS.forEach { key ->
+            (obj.opt(key) as? JSONArray)?.let { arrays.add(it) }
+        }
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key in LIST_KEYS) continue
+            (obj.opt(key) as? JSONArray)?.let { arrays.add(it) }
+        }
+        return arrays.mapNotNull { parseEpisodeArray(it, pageUrl, requestUrl) }.maxByOrNull { it.size }
+    }
+
+    private fun dedupeByUrl(items: List<EpisodeItem>): List<EpisodeItem> {
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<EpisodeItem>()
+        items.forEach { item ->
+            val key = EpisodePlaylist.normalize(item.url)
+            if (seen.add(key)) result.add(item)
+        }
+        return result
     }
 
     private fun parseEpisodeItem(item: JSONObject, pageUrl: String, requestUrl: String): EpisodeItem? {

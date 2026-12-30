@@ -146,6 +146,8 @@ class StreamCacheTest {
         assertTrue(StreamCacheCodec.decode(schema2).isEmpty())
         val schema3 = schema2.replace("\"schemaVersion\": 2", "\"schemaVersion\": 3")
         assertTrue(StreamCacheCodec.decode(schema3).isEmpty())
+        val schema4 = schema2.replace("\"schemaVersion\": 2", "\"schemaVersion\": 4")
+        assertTrue(StreamCacheCodec.decode(schema4).isEmpty())
         val current = StreamCacheCodec.encode(
             listOf(
                 StreamCacheRecord(

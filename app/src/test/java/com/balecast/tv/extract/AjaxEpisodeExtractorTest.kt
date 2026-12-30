@@ -92,6 +92,62 @@ class AjaxEpisodeExtractorTest {
     }
 
     @Test
+    fun rejectsDuplicateIdenticalEpisodeLabels() {
+        val payload = """
+            {
+              "list": [
+                {"id":"lang-a","episodeTitle":"01","episodeKey":"ep1-a"},
+                {"id":"lang-b","episodeTitle":"01","episodeKey":"ep1-b"}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(
+            AjaxEpisodeExtractor.extract(payload, pageUrl, "https://spa.example.com/api/episode/list").episodes.isEmpty()
+        )
+    }
+
+    @Test
+    fun keepsLargerEpisodeListWhenLaterAjaxPayloadIsSmaller() {
+        val full = buildString {
+            append("""{"data":{"list":[""")
+            for (i in 1..46) {
+                if (i > 1) append(',')
+                append("""{"episodeKey":"ep$i","episodeTitle":"${i.toString().padStart(2, '0')}"}""")
+            }
+            append("]}}")
+        }
+        val smaller = """
+            {"list":[
+              {"episodeKey":"ep1-a","episodeTitle":"01"},
+              {"episodeKey":"ep1-b","episodeTitle":"01"}
+            ]}
+        """.trimIndent()
+        val first = AjaxEpisodeExtractor.extract(full, pageUrl, "https://spa.example.com/api/episode/list", "ep2")
+        assertEquals(46, first.episodes.size)
+        val later = AjaxEpisodeExtractor.extract(smaller, pageUrl, "https://spa.example.com/api/episode/current", "ep2")
+        val kept = AjaxEpisodeExtractor.preferLarger(first, later)
+        assertEquals(46, kept.episodes.size)
+        assertEquals("01", kept.episodes.first().title)
+        assertEquals("46", kept.episodes.last().title)
+    }
+
+    @Test
+    fun mergesGroupedSiblingEpisodeArrays() {
+        fun group(from: Int, to: Int, title: String): String {
+            val items = (from..to).joinToString(",") { index ->
+                """{"episodeKey":"ep$index","episodeTitle":"${index.toString().padStart(2, '0')}"}"""
+            }
+            return """{"title":"$title","list":[$items]}"""
+        }
+        val payload = """[${group(1, 30, "1-30")},${group(31, 46, "31-46")}]"""
+        val playlist = AjaxEpisodeExtractor.extract(payload, pageUrl, "https://spa.example.com/api/episode/groups")
+        assertEquals(46, playlist.episodes.size)
+        assertEquals("01", playlist.episodes.first().title)
+        assertEquals("46", playlist.episodes.last().title)
+        assertEquals("https://spa.example.com/play/show123?id=ep31", playlist.episodes[30].url)
+    }
+
+    @Test
     fun queryParamEpisodesShareOneSeriesKey() {
         val first = SeriesKeys.infer("$pageUrl?id=ep1")
         val second = SeriesKeys.infer("$pageUrl?id=ep2")

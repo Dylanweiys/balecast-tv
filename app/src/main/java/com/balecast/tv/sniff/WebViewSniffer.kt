@@ -490,11 +490,7 @@ class WebViewSniffer(
         val detailKey = AjaxEpisodeExtractor.activeKeyFromDetail(payload, requestUrl)
         if (detailKey.isNotBlank()) activeEpisodeKey = detailKey
         val extracted = AjaxEpisodeExtractor.extract(payload, pageUrl, requestUrl, activeEpisodeKey)
-        if (extracted.episodes.size > episodePlaylist.episodes.size) {
-            episodePlaylist = extracted
-        } else if (extracted.episodes.size > 1 && activeEpisodeKey.isNotBlank()) {
-            episodePlaylist = AjaxEpisodeExtractor.extract(payload, pageUrl, requestUrl, activeEpisodeKey)
-        }
+        episodePlaylist = AjaxEpisodeExtractor.preferLarger(episodePlaylist, extracted)
         if (pendingFound != null && episodePlaylist.episodes.size > 1) {
             main.post { flushPendingPlay() }
         }
