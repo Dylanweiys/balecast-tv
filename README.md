@@ -19,13 +19,13 @@ BaleCast TV (`com.balecast.tv`) is an ad-free LAN link-to-TV streaming player fo
 
 ## Install
 
-1. Download `balecast-tv-v1.3.1.apk` from the release assets, or build it locally.
+1. Download `balecast-tv-v1.3.2.apk` from the release assets, or build it locally.
 2. Enable sideloading / unknown sources on the Android TV device.
 3. Install with ADB:
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.3.1.apk
+adb install -r balecast-tv-v1.3.2.apk
 ```
 
 4. Launch **BaleCast TV**. The home screen shows the LAN URL and a QR code.

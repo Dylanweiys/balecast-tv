@@ -20,6 +20,7 @@ import com.balecast.tv.PlaybackCoordinator
 import com.balecast.tv.extract.AjaxEpisodeExtractor
 import com.balecast.tv.extract.EpisodePlaylist
 import com.balecast.tv.extract.HtmlStreamExtractor
+import com.balecast.tv.extract.OnclickEpisodeExtractor
 import com.balecast.tv.extract.StreamProbe
 import com.balecast.tv.extract.StreamProber
 import com.balecast.tv.net.HttpClients
@@ -58,6 +59,17 @@ class WebViewSniffer(
     private var episodePlaylist: EpisodePlaylist = EpisodePlaylist()
     private var activeEpisodeKey: String = ""
     private var pendingFound: SniffFound? = null
+    private var clickedEpisodeSlug: String = ""
+    private var episodeClickAttempts: Int = 0
+    private var requestedEpisodeSlug: String = ""
+    private var episodeClickSatisfied: Boolean = true
+    private var pageFinishedAt: Long = 0L
+    private val episodeClickGateTick = Runnable {
+        try {
+            if (running) releaseEpisodeClickGate()
+        } catch (_: Throwable) {
+        }
+    }
     private val episodeSettleTick = Runnable {
         try {
             flushPendingPlay()
@@ -107,7 +119,13 @@ class WebViewSniffer(
         episodePlaylist = EpisodePlaylist()
         activeEpisodeKey = AjaxEpisodeExtractor.episodeKeyFromUrl(url)
         pendingFound = null
+        clickedEpisodeSlug = ""
+        episodeClickAttempts = 0
+        requestedEpisodeSlug = OnclickEpisodeExtractor.slugOf(url)
+        episodeClickSatisfied = requestedEpisodeSlug.isBlank()
+        pageFinishedAt = 0L
         main.removeCallbacks(episodeSettleTick)
+        main.removeCallbacks(episodeClickGateTick)
 
         val view = WebView(host.context)
         webView = view
@@ -212,7 +230,11 @@ class WebViewSniffer(
             override fun onPageFinished(view: WebView?, url: String?) {
                 try {
                     injectScripts(view)
+                    pageFinishedAt = System.currentTimeMillis()
+                    clickOnclickEpisode(view)
+                    dumpOnclickPlaylist(view)
                     probeDom(view)
+                    scheduleEpisodeClickGate()
                 } catch (_: Throwable) {
                 }
             }
@@ -282,6 +304,7 @@ class WebViewSniffer(
         main.removeCallbacks(domProbe)
         main.removeCallbacks(injectTick)
         main.removeCallbacks(episodeSettleTick)
+        main.removeCallbacks(episodeClickGateTick)
         pendingFound = null
         stop(destroy = true)
     }
@@ -300,6 +323,7 @@ class WebViewSniffer(
                     } catch (_: Throwable) {
                     }
                 }
+                if (!episodeSniffAllowed()) return
                 val urls = adBlocklist.ingestAjax(payload, base)
                 if (urls.isEmpty()) {
                     if (!AdFilter.isAdApiUrl(base)) {
@@ -341,6 +365,7 @@ class WebViewSniffer(
         val fetched = fetchHtml(url, request.requestHeaders ?: emptyMap()) ?: return null
         if (fetched.redirected) return null
         if (!LegacyWebViewScripts.looksLikeHtml(fetched.contentType, fetched.body.take(256))) return null
+        ingestOnclickHtml(fetched.body)
         val injected = LegacyWebViewScripts.injectIntoHtml(fetched.body)
         val mime = fetched.contentType?.substringBefore(';')?.trim().orEmpty().ifBlank { "text/html" }
         val encoding = fetched.charset.ifBlank { "utf-8" }
@@ -378,6 +403,7 @@ class WebViewSniffer(
 
     private fun probeDom(view: WebView?) {
         if (!running || view == null) return
+        clickOnclickEpisode(view)
         view.evaluateJavascript(PROBE_JS) { raw ->
             try {
                 if (!running) return@evaluateJavascript
@@ -401,6 +427,7 @@ class WebViewSniffer(
 
     private fun inspect(url: String, mimeType: String?, requestHeaders: Map<String, String>?) {
         if (!running) return
+        if (!episodeSniffAllowed()) return
         val safeUrl = WebViewSniffGuard.urlOf(url)
         if (safeUrl.isBlank()) return
         if (adBlocklist.shouldIgnoreMedia(safeUrl)) return
@@ -485,6 +512,71 @@ class WebViewSniffer(
         }
     }
 
+    private fun ingestOnclickHtml(html: String) {
+        if (!running || html.isBlank()) return
+        val extracted = OnclickEpisodeExtractor.extract(
+            html,
+            OnclickEpisodeExtractor.fetchUrl(pageUrl),
+            pageUrl
+        )
+        if (extracted.episodes.size > 1 && extracted.episodes.size >= episodePlaylist.episodes.size) {
+            episodePlaylist = extracted
+        }
+    }
+
+    private fun dumpOnclickPlaylist(view: WebView?) {
+        if (!running || view == null) return
+        if (episodePlaylist.episodes.size > 1) return
+        view.evaluateJavascript(HTML_DUMP_JS) { raw ->
+            try {
+                if (!running) return@evaluateJavascript
+                ingestOnclickHtml(unwrapJs(raw))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun clickOnclickEpisode(view: WebView?) {
+        if (!running || view == null) return
+        val slug = OnclickEpisodeExtractor.slugOf(pageUrl)
+        if (slug.isBlank() || slug == clickedEpisodeSlug) return
+        if (episodeClickAttempts >= MAX_EPISODE_CLICKS) return
+        episodeClickAttempts++
+        view.evaluateJavascript(OnclickEpisodeExtractor.episodeClickJs(slug)) { raw ->
+            try {
+                if (!running) return@evaluateJavascript
+                if (unwrapJs(raw) == "1") {
+                    clickedEpisodeSlug = slug
+                    episodeClickSatisfied = true
+                    main.removeCallbacks(episodeClickGateTick)
+                    engine.start(System.currentTimeMillis())
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun episodeSniffAllowed(): Boolean {
+        if (requestedEpisodeSlug.isBlank() || episodeClickSatisfied) return true
+        if (pageFinishedAt > 0L && System.currentTimeMillis() - pageFinishedAt >= EPISODE_CLICK_GATE_MS) {
+            releaseEpisodeClickGate()
+            return true
+        }
+        return false
+    }
+
+    private fun scheduleEpisodeClickGate() {
+        if (requestedEpisodeSlug.isBlank() || episodeClickSatisfied) return
+        main.removeCallbacks(episodeClickGateTick)
+        main.postDelayed(episodeClickGateTick, EPISODE_CLICK_GATE_MS)
+    }
+
+    private fun releaseEpisodeClickGate() {
+        if (episodeClickSatisfied) return
+        episodeClickSatisfied = true
+        main.removeCallbacks(episodeClickGateTick)
+    }
+
     private fun ingestEpisodePayload(payload: String, requestUrl: String) {
         if (AdFilter.isAdApiUrl(requestUrl)) return
         val detailKey = AjaxEpisodeExtractor.activeKeyFromDetail(payload, requestUrl)
@@ -538,6 +630,7 @@ class WebViewSniffer(
         main.removeCallbacks(domProbe)
         main.removeCallbacks(injectTick)
         main.removeCallbacks(episodeSettleTick)
+        main.removeCallbacks(episodeClickGateTick)
         stop(destroy = true)
         onFound(found)
     }
@@ -554,6 +647,7 @@ class WebViewSniffer(
         main.removeCallbacks(timeoutTick)
         main.removeCallbacks(domProbe)
         main.removeCallbacks(injectTick)
+        main.removeCallbacks(episodeClickGateTick)
         stop(destroy = true)
         val detail = lastError.ifBlank { "25 秒内未找到可播放的视频流" }
         onFailed("解析超时：$detail")
@@ -632,6 +726,14 @@ class WebViewSniffer(
 
     companion object {
         private const val EPISODE_SETTLE_MS = 1_800L
+        private const val EPISODE_CLICK_GATE_MS = 3_500L
+        private const val MAX_EPISODE_CLICKS = 8
+        private const val HTML_DUMP_JS = """
+            (function(){
+              try { return document.documentElement ? document.documentElement.outerHTML : ''; }
+              catch (e) { return ''; }
+            })();
+        """
         private const val PROBE_JS = """
             (function(){
               try {
