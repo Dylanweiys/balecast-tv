@@ -186,6 +186,151 @@ class OnclickEpisodeExtractorTest {
         assertEquals("第22集", history.list().single().episodeLabel)
     }
 
+    @Test
+    fun extractsThisHandlerEpisodesFromAttributesAndDelegatedAjax() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = thisPatternHtml()
+        val plan = OnclickEpisodeExtractor.resolve(html, page, page)
+        assertNotNull(plan)
+        assertEquals(46, plan!!.playlist.episodes.size)
+        assertEquals("第01集", plan.playlist.episodes.first().title)
+        assertEquals("第46集", plan.playlist.episodes.last().title)
+        assertEquals(0, plan.playlist.currentEpisodeIndex)
+        assertEquals("ep1", plan.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep1", plan.apiUrl)
+        assertEquals("https://drama.example.com/show/20093523.html#balecast_ep=ep1", plan.pageUrl)
+        assertFalse(plan.playlist.episodes.any { it.title == it.url.substringAfterLast('=') })
+    }
+
+    @Test
+    fun readsEpisodeAttributeWhenItAppearsBeforeOnclick() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = """
+            <html><body>
+            <ul>
+              <li data-ep="ep1" onclick="selectEp(this)">第01集</li>
+              <li data-ep="ep2" onclick="selectEp(this)">第02集</li>
+              <li data-ep="ep3" onclick="selectEp(this)">第03集</li>
+            </ul>
+            <script>
+              function loadEpisode(slug) {
+                axios.get('/_gp/20093523/' + slug);
+              }
+              function selectEp(node) {
+                var slug = node.getAttribute('data-ep');
+                loadEpisode(slug);
+              }
+            </script>
+            </body></html>
+        """.trimIndent()
+        val plan = OnclickEpisodeExtractor.resolve(html, page, page)
+        assertNotNull(plan)
+        assertEquals(listOf("第01集", "第02集", "第03集"), plan!!.playlist.episodes.map { it.title })
+        assertEquals("ep1", plan.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep1", plan.apiUrl)
+
+        val switched = OnclickEpisodeExtractor.resolve(html, page, "$page#balecast_ep=ep2")
+        assertNotNull(switched)
+        assertEquals("ep2", switched!!.slug)
+        assertEquals(1, switched.playlist.currentEpisodeIndex)
+        assertEquals("https://drama.example.com/_gp/20093523/ep2", switched.apiUrl)
+    }
+
+    @Test
+    fun descendingThisHandlerListNormalizesToAscendingAndHonorsHashSwitch() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = thisPatternHtml()
+        val plan = OnclickEpisodeExtractor.resolve(html, page, page)
+        assertNotNull(plan)
+        assertEquals((1..46).map { "第${it.toString().padStart(2, '0')}集" }, plan!!.playlist.episodes.map { it.title })
+        assertEquals(0, plan.playlist.currentEpisodeIndex)
+        assertEquals("ep1", plan.slug)
+
+        val switched = "$page#balecast_ep=ep2"
+        val selected = OnclickEpisodeExtractor.resolve(html, page, switched)
+        assertNotNull(selected)
+        assertEquals("ep2", selected!!.slug)
+        assertEquals(1, selected.playlist.currentEpisodeIndex)
+        assertEquals("第02集", selected.playlist.episodes[1].title)
+        assertEquals("https://drama.example.com/_gp/20093523/ep2", selected.apiUrl)
+        assertEquals(switched, selected.pageUrl)
+    }
+
+    @Test
+    fun extractsPlaylistWhenDelegatedApiPrefixLivesInExternalScript() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = thisPatternHtml(includeScript = false)
+        val playlist = OnclickEpisodeExtractor.extract(html, page, page)
+        assertEquals(46, playlist.episodes.size)
+        assertEquals(0, playlist.currentEpisodeIndex)
+        assertEquals("第01集", playlist.episodes.first().title)
+        assertEquals("https://drama.example.com/show/20093523.html#balecast_ep=ep1", playlist.episodes.first().url)
+        assertEquals(null, OnclickEpisodeExtractor.resolve(html, page, page))
+
+        val switched = OnclickEpisodeExtractor.extract(html, page, "$page#balecast_ep=ep2")
+        assertEquals(1, switched.currentEpisodeIndex)
+        assertEquals("第02集", switched.episodes.first { it.current }.title)
+    }
+
+    @Test
+    fun literalOnclickSlugPatternStillExtractsLoadEpisodes() {
+        val page = "https://drama.example.com/show/20093523.html"
+        val html = """
+            <html><body>
+            <ul>
+              <li onclick="loadEp('ep1')">第01集</li>
+              <li onclick="loadEp('ep2')">第02集</li>
+              <li onclick="loadEp('ep3')">第03集</li>
+            </ul>
+            <script>
+              function loadEp(slug) {
+                fetch('/_gp/20093523/' + slug);
+              }
+              loadEp('ep3');
+            </script>
+            </body></html>
+        """.trimIndent()
+        val plan = OnclickEpisodeExtractor.resolve(html, page, page)
+        assertNotNull(plan)
+        assertEquals(listOf("第01集", "第02集", "第03集"), plan!!.playlist.episodes.map { it.title })
+        assertEquals("ep3", plan.slug)
+        assertEquals(2, plan.playlist.currentEpisodeIndex)
+        assertEquals("https://drama.example.com/_gp/20093523/ep3", plan.apiUrl)
+
+        val switched = OnclickEpisodeExtractor.resolve(html, page, "$page#balecast_ep=ep1")
+        assertEquals("ep1", switched!!.slug)
+        assertEquals("https://drama.example.com/_gp/20093523/ep1", switched.apiUrl)
+    }
+
+    private fun thisPatternHtml(count: Int = 46, includeScript: Boolean = true): String {
+        return buildString {
+            append("<html><head><title>示例剧集</title></head><body><ul class=\"episode-list\">")
+            for (i in count downTo 1) {
+                val slug = "ep$i"
+                val label = "第${i.toString().padStart(2, '0')}集"
+                append("""<li class="play-btn" onclick="on_play_btn(this)" ep_slug="$slug"><a href="javascript:;">$label</a></li>""")
+            }
+            append("</ul>")
+            if (includeScript) {
+                append(
+                    """
+                    <script>
+                      function on_ep(slug) {
+                        $.get('/_gp/20093523/' + slug, function(res) {});
+                      }
+                      function on_play_btn(node) {
+                        on_ep(node.getAttribute('ep_slug'));
+                      }
+                    </script>
+                    """.trimIndent()
+                )
+            } else {
+                append("""<script src="/static/player.js"></script>""")
+            }
+            append("</body></html>")
+        }
+    }
+
     private class MapPageLoader(
         private val pages: Map<String, String>
     ) : PageLoader {

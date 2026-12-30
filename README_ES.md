@@ -19,13 +19,13 @@ BaleCast TV (`com.balecast.tv`) es un reproductor de vídeo por LAN sin anuncios
 
 ## Instalación
 
-1. Descarga `balecast-tv-v1.3.1.apk` de los archivos de la versión, o compílalo en local.
+1. Descarga `balecast-tv-v1.3.2.apk` de los archivos de la versión, o compílalo en local.
 2. Activa la instalación de orígenes desconocidos en el dispositivo Android TV.
 3. Instálalo con ADB:
 
 ```bash
 adb connect <TV_IP>:5555
-adb install -r balecast-tv-v1.3.1.apk
+adb install -r balecast-tv-v1.3.2.apk
 ```
 
 4. Abre **BaleCast TV**. La pantalla de inicio muestra la URL de la LAN y un código QR.

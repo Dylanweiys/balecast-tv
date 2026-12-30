@@ -66,7 +66,7 @@ class GenericCmsSiteExtractor : SiteExtractor {
         }
         val extracted = extractPage(html, fetchUrl, fetcher, fetched.cookie)
         val discovered = SourceExtractor.discover(html, fetchUrl)
-        val playlist = playlistForPage(fetchUrl, html)
+        val playlist = playlistForPage(request.url.ifBlank { finalUrl }, html)
         if (discovered.size <= 1) {
             return singleSource(request, finalUrl, extracted, playlist, discovered)
         }

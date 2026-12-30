@@ -20,6 +20,7 @@ import com.balecast.tv.PlaybackCoordinator
 import com.balecast.tv.extract.AjaxEpisodeExtractor
 import com.balecast.tv.extract.EpisodePlaylist
 import com.balecast.tv.extract.HtmlStreamExtractor
+import com.balecast.tv.extract.OnclickEpisodeExtractor
 import com.balecast.tv.extract.StreamProbe
 import com.balecast.tv.extract.StreamProber
 import com.balecast.tv.net.HttpClients
@@ -58,6 +59,8 @@ class WebViewSniffer(
     private var episodePlaylist: EpisodePlaylist = EpisodePlaylist()
     private var activeEpisodeKey: String = ""
     private var pendingFound: SniffFound? = null
+    private var clickedEpisodeSlug: String = ""
+    private var episodeClickAttempts: Int = 0
     private val episodeSettleTick = Runnable {
         try {
             flushPendingPlay()
@@ -107,6 +110,8 @@ class WebViewSniffer(
         episodePlaylist = EpisodePlaylist()
         activeEpisodeKey = AjaxEpisodeExtractor.episodeKeyFromUrl(url)
         pendingFound = null
+        clickedEpisodeSlug = ""
+        episodeClickAttempts = 0
         main.removeCallbacks(episodeSettleTick)
 
         val view = WebView(host.context)
@@ -212,6 +217,8 @@ class WebViewSniffer(
             override fun onPageFinished(view: WebView?, url: String?) {
                 try {
                     injectScripts(view)
+                    clickOnclickEpisode(view)
+                    dumpOnclickPlaylist(view)
                     probeDom(view)
                 } catch (_: Throwable) {
                 }
@@ -341,6 +348,7 @@ class WebViewSniffer(
         val fetched = fetchHtml(url, request.requestHeaders ?: emptyMap()) ?: return null
         if (fetched.redirected) return null
         if (!LegacyWebViewScripts.looksLikeHtml(fetched.contentType, fetched.body.take(256))) return null
+        ingestOnclickHtml(fetched.body)
         val injected = LegacyWebViewScripts.injectIntoHtml(fetched.body)
         val mime = fetched.contentType?.substringBefore(';')?.trim().orEmpty().ifBlank { "text/html" }
         val encoding = fetched.charset.ifBlank { "utf-8" }
@@ -378,6 +386,7 @@ class WebViewSniffer(
 
     private fun probeDom(view: WebView?) {
         if (!running || view == null) return
+        clickOnclickEpisode(view)
         view.evaluateJavascript(PROBE_JS) { raw ->
             try {
                 if (!running) return@evaluateJavascript
@@ -481,6 +490,45 @@ class WebViewSniffer(
                 } catch (_: Throwable) {
                     probing = false
                 }
+            }
+        }
+    }
+
+    private fun ingestOnclickHtml(html: String) {
+        if (!running || html.isBlank()) return
+        val extracted = OnclickEpisodeExtractor.extract(
+            html,
+            OnclickEpisodeExtractor.fetchUrl(pageUrl),
+            pageUrl
+        )
+        if (extracted.episodes.size > 1 && extracted.episodes.size >= episodePlaylist.episodes.size) {
+            episodePlaylist = extracted
+        }
+    }
+
+    private fun dumpOnclickPlaylist(view: WebView?) {
+        if (!running || view == null) return
+        if (episodePlaylist.episodes.size > 1) return
+        view.evaluateJavascript(HTML_DUMP_JS) { raw ->
+            try {
+                if (!running) return@evaluateJavascript
+                ingestOnclickHtml(unwrapJs(raw))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun clickOnclickEpisode(view: WebView?) {
+        if (!running || view == null) return
+        val slug = OnclickEpisodeExtractor.slugOf(pageUrl)
+        if (slug.isBlank() || slug == clickedEpisodeSlug) return
+        if (episodeClickAttempts >= MAX_EPISODE_CLICKS) return
+        episodeClickAttempts++
+        view.evaluateJavascript(OnclickEpisodeExtractor.episodeClickJs(slug)) { raw ->
+            try {
+                if (!running) return@evaluateJavascript
+                if (unwrapJs(raw) == "1") clickedEpisodeSlug = slug
+            } catch (_: Throwable) {
             }
         }
     }
@@ -632,6 +680,13 @@ class WebViewSniffer(
 
     companion object {
         private const val EPISODE_SETTLE_MS = 1_800L
+        private const val MAX_EPISODE_CLICKS = 8
+        private const val HTML_DUMP_JS = """
+            (function(){
+              try { return document.documentElement ? document.documentElement.outerHTML : ''; }
+              catch (e) { return ''; }
+            })();
+        """
         private const val PROBE_JS = """
             (function(){
               try {
