@@ -248,6 +248,10 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
                 BaleCastApp.instance.coordinator.onStreamFound(req, found.candidate, found.cookie)
             },
             onFailed = { reason ->
+                if (BaleCastApp.instance.coordinator.status().status != PlaybackStatus.SNIFFING) {
+                    sniffer = null
+                    return@WebViewSniffer
+                }
                 hideLoading()
                 sniffer = null
                 val combined = if (stage1Detail.isBlank()) reason else "$reason；$stage1Detail"
@@ -281,15 +285,13 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
     }
 
     override fun onStopPlayback() {
-        resolveGeneration.incrementAndGet()
-        ResolveSession.cancelAll()
-        resolveJob?.cancel(true)
-        sniffer?.cancel()
-        sniffer = null
-        hideLoading()
+        cancelActiveResolve()
     }
 
     override fun onStateChanged(snapshot: StatusSnapshot) {
+        if (snapshot.status == PlaybackStatus.IDLE) {
+            cancelActiveResolve()
+        }
         renderStatus(snapshot)
         reloadHistory()
         if (snapshot.status != PlaybackStatus.SNIFFING) {
@@ -414,10 +416,22 @@ class MainActivity : AppCompatActivity(), CoordinatorListener {
             }
             PlaybackStatus.ERROR -> {
                 hideLoading()
-                if (!PlayerActivity.isRunning) showError()
+                if (!PlayerActivity.isRunning && BaleCastApp.instance.coordinator.status().status == PlaybackStatus.ERROR) {
+                    showError()
+                }
             }
             else -> hideError()
         }
+    }
+
+    private fun cancelActiveResolve() {
+        resolveGeneration.incrementAndGet()
+        ResolveSession.cancelAll()
+        resolveJob?.cancel(true)
+        sniffer?.cancel()
+        sniffer = null
+        hideLoading()
+        hideError()
     }
 
     private fun showLoading() {

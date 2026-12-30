@@ -112,5 +112,36 @@ class StreamCacheTest {
         assertEquals("第 2 集", decoded.episodes[1].title)
         assertEquals("线路2", decoded.sources[1].name)
         assertEquals(99L, decoded.cachedAt)
+        assertEquals(CACHE_SCHEMA_VERSION, org.json.JSONObject(StreamCacheCodec.encode(listOf(record))).getInt("schemaVersion"))
+    }
+
+    @Test
+    fun schemaLessLegacyCacheEntriesAreInvalidated() {
+        val legacy = """
+            {
+              "https://site.example/play/legacy.html": {
+                "pageUrl": "https://site.example/play/legacy.html",
+                "streamUrl": "https://cdn.example/old.m3u8",
+                "episodes": [],
+                "sources": [],
+                "cachedAt": 1
+              }
+            }
+        """.trimIndent()
+        assertTrue(StreamCacheCodec.decode(legacy).isEmpty())
+        val current = StreamCacheCodec.encode(
+            listOf(
+                StreamCacheRecord(
+                    pageUrl = "https://site.example/play/legacy.html",
+                    streamUrl = "https://cdn.example/new.m3u8",
+                    headers = CapturedHeaders(),
+                    episodes = listOf(EpisodeItem("第22集", "https://site.example/play/legacy.html#balecast_ep=ep22", true)),
+                    cachedAt = 2L
+                )
+            )
+        )
+        val decoded = StreamCacheCodec.decode(current)
+        assertEquals(1, decoded.size)
+        assertEquals("第22集", decoded.single().episodes.single().title)
     }
 }

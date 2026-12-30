@@ -53,7 +53,11 @@ class PlaybackCoordinator(
     private val resumeStore: ResumeStore,
     private val streamCache: StreamCacheStore = MemoryStreamCacheStore()
 ) : PlaybackGateway {
-    private val main = Handler(Looper.getMainLooper())
+    private val main: Handler? = try {
+        Handler(Looper.getMainLooper())
+    } catch (_: Throwable) {
+        null
+    }
     private val listeners = CopyOnWriteArrayList<CoordinatorListener>()
 
     @Volatile private var status: PlaybackStatus = PlaybackStatus.IDLE
@@ -160,6 +164,12 @@ class PlaybackCoordinator(
         val allowCache = !forceSource && !bypassCacheOnce
         bypassCacheOnce = false
         val cached = cacheSession.begin(cleanUrl, allowCache)
+        if (cached != null) {
+            restoreCache(cached)
+            episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, currentEpisodeIndex)
+            relatedUrls = SeriesKeys.relatedUrls(cleanUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
+                .ifEmpty { listOf(cleanUrl) }
+        }
         historyStore.upsert(
             HistoryWrite(
                 title = displayTitle,
@@ -172,7 +182,6 @@ class PlaybackCoordinator(
             )
         )
         if (cached != null) {
-            restoreCache(cached)
             val stream = ResolvedStream(
                 pageUrl = cleanUrl,
                 title = displayTitle,
@@ -182,7 +191,7 @@ class PlaybackCoordinator(
             lastStreamUrl = cached.streamUrl
             lastHeaders = cached.headers
             setStatus(PlaybackStatus.PLAYING, "缓存续播")
-            main.post {
+            postMain {
                 listeners.forEach { it.onPlayResolved(stream) }
                 notifyState()
             }
@@ -206,14 +215,14 @@ class PlaybackCoordinator(
                     userAgent = DEFAULT_UA
                 )
             )
-            main.post {
+            postMain {
                 listeners.forEach { it.onPlayResolved(stream) }
                 notifyState()
             }
         } else {
             setStatus(PlaybackStatus.SNIFFING, "正在读取页面配置")
             val request = PlayRequest(cleanUrl, displayTitle, decision.customTitle, forceSource)
-            main.post {
+            postMain {
                 listeners.forEach { it.onSniffRequested(request) }
                 notifyState()
             }
@@ -223,7 +232,7 @@ class PlaybackCoordinator(
 
     override fun control(action: String): Boolean {
         if (status != PlaybackStatus.PLAYING && action != "stop") return false
-        main.post {
+        postMain {
             if (action == "stop") {
                 listeners.forEach { it.onStopPlayback() }
             } else {
@@ -248,14 +257,14 @@ class PlaybackCoordinator(
         historyStore.clear()
         resumeStore.clearAll()
         streamCache.clearAll()
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     override fun deleteHistory(url: String): Boolean {
         val removed = historyStore.delete(url)
         resumeStore.clear(url)
         streamCache.clear(url)
-        main.post { notifyState() }
+        postMain { notifyState() }
         return removed
     }
 
@@ -290,7 +299,7 @@ class PlaybackCoordinator(
         if (selectedUrl.isNotBlank()) url = selectedUrl
         relatedUrls = SeriesKeys.relatedUrls(url, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     fun applySniffedSources(
@@ -308,7 +317,7 @@ class PlaybackCoordinator(
         if (pageUrl.isNotBlank()) url = pageUrl
         relatedUrls = SeriesKeys.relatedUrls(url, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     fun updateResolution(width: Int, height: Int) {
@@ -329,7 +338,7 @@ class PlaybackCoordinator(
             }
         }
         val switched = maybeVerifyBetterSource()
-        if (!switched) main.post { notifyState() }
+        if (!switched) postMain { notifyState() }
     }
 
     private fun maybeVerifyBetterSource(): Boolean {
@@ -370,7 +379,7 @@ class PlaybackCoordinator(
             streamUrl = playUrl,
             headers = headers
         )
-        main.post {
+        postMain {
             listeners.forEach { it.onPlayResolved(stream) }
             notifyState()
         }
@@ -424,7 +433,7 @@ class PlaybackCoordinator(
         episodeLabel = com.balecast.tv.data.EpisodeLabel.fromEpisodes(episodes, currentEpisodeIndex)
         relatedUrls = SeriesKeys.relatedUrls(pageUrl, EpisodePlaylist(episodes, currentEpisodeIndex), sources)
         persistHistory()
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     fun applySeriesMeta(
@@ -493,7 +502,7 @@ class PlaybackCoordinator(
         val page = url
         val streamResolved = ResolvedStream(page, title, stream, headers)
         setStatus(PlaybackStatus.PLAYING, "开始播放")
-        main.post {
+        postMain {
             listeners.forEach { it.onPlayResolved(streamResolved) }
             notifyState()
         }
@@ -524,11 +533,12 @@ class PlaybackCoordinator(
     fun updateResolvingMessage(detail: String) {
         if (status == PlaybackStatus.SNIFFING) {
             message = detail
-            main.post { notifyState() }
+            postMain { notifyState() }
         }
     }
 
     fun onStreamFound(request: PlayRequest, candidate: StreamCandidate, cookie: String?) {
+        if (status != PlaybackStatus.SNIFFING) return
         val headers = candidate.headers.copy(
             cookie = cookie ?: candidate.headers.cookie,
             userAgent = candidate.headers.userAgent ?: DEFAULT_UA,
@@ -539,17 +549,18 @@ class PlaybackCoordinator(
         lastStreamUrl = candidate.url
         lastHeaders = headers
         setStatus(PlaybackStatus.PLAYING, "开始播放")
-        main.post {
+        postMain {
             listeners.forEach { it.onPlayResolved(stream) }
             notifyState()
         }
     }
 
     fun onSniffFailed(reason: String) {
+        if (status != PlaybackStatus.SNIFFING) return
         busy = false
         playing = false
         setStatus(PlaybackStatus.ERROR, reason)
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     fun onSniffCancelled() {
@@ -574,7 +585,7 @@ class PlaybackCoordinator(
         busy = false
         playing = false
         setStatus(PlaybackStatus.ERROR, reason)
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     fun markPlaybackStarted() {
@@ -642,7 +653,7 @@ class PlaybackCoordinator(
         relatedUrls = emptyList()
         customTitle = false
         setStatus(PlaybackStatus.IDLE, reason)
-        main.post { notifyState() }
+        postMain { notifyState() }
     }
 
     private fun setStatus(next: PlaybackStatus, msg: String) {
@@ -653,6 +664,15 @@ class PlaybackCoordinator(
     private fun notifyState() {
         val snapshot = status()
         listeners.forEach { it.onStateChanged(snapshot) }
+    }
+
+    private fun postMain(action: () -> Unit) {
+        val handler = main
+        if (handler != null) {
+            handler.post(action)
+        } else {
+            action()
+        }
     }
 
     companion object {

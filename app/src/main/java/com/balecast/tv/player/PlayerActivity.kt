@@ -620,7 +620,14 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
     private fun finishCleanly() {
         saveCurrentProgress()
         releasePlayer()
-        BaleCastApp.instance.coordinator.markIdle()
+        val coordinator = BaleCastApp.instance.coordinator
+        val sniffing = loadingOverlay.visibility == View.VISIBLE ||
+            coordinator.status().status == PlaybackStatus.SNIFFING
+        if (sniffing) {
+            coordinator.onSniffCancelled()
+        } else {
+            coordinator.markIdle()
+        }
         finish()
     }
 

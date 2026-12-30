@@ -109,6 +109,83 @@ class OnclickEpisodeExtractorTest {
         assertTrue(found.sources.any { it.current && it.streamUrl.contains("/line2/") })
     }
 
+    @Test
+    fun exactGotofPatternExtractsTwentyTwoEpisodesAndDefaultEp22() {
+        val page = "https://play.example.com/v/2026929129"
+        val html = buildString {
+            append("<html><head><title>示例综艺</title></head><body>")
+            append("""<ul class="episode-list" id="myeps">""")
+            for (i in 1..22) {
+                val slug = "ep$i"
+                val label = "第${i.toString().padStart(2, '0')}集"
+                append("""<li onclick="gotof('$slug', '$label');sss_ui(this)"><p> $label </p></li>""")
+            }
+            append("</ul>")
+            append(
+                """
+                <script>
+                  function gotof(slug, show_name) {
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('GET', '/dplay/2026929129/'+slug);
+                    xhr.send();
+                  }
+                  gotof('ep22','第22集');
+                </script>
+                """.trimIndent()
+            )
+            append("</body></html>")
+        }
+        val plan = OnclickEpisodeExtractor.resolve(html, page, page)
+        assertNotNull(plan)
+        assertEquals(22, plan!!.playlist.episodes.size)
+        assertEquals(21, plan.playlist.currentEpisodeIndex)
+        assertEquals("第22集", plan.playlist.episodes[21].title)
+        assertEquals("https://play.example.com/dplay/2026929129/ep22", plan.apiUrl)
+        assertEquals("第22集", EpisodeLabel.fromPlaylist(plan.playlist))
+
+        val pages = mutableMapOf(page to html)
+        pages["https://play.example.com/dplay/2026929129/ep22"] = """
+            {"playcfgs":[
+              {"url":"https://cdn.example.com/line1/index.m3u8"},
+              {"url":"https://cdn.example.com/line2/index.m3u8"}
+            ]}
+        """.trimIndent()
+        val probes = mapOf(
+            "https://cdn.example.com/line1/index.m3u8" to ProbeResult(false, detail = "HTTP 404"),
+            "https://cdn.example.com/line2/index.m3u8" to StreamProbe.evaluate(
+                200,
+                "application/vnd.apple.mpegurl",
+                """
+                    #EXTM3U
+                    #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080
+                    1080/index.m3u8
+                """.trimIndent(),
+                "https://cdn.example.com/line2/index.m3u8"
+            )
+        )
+        val found = PageResolver(
+            fetcher = MapPageLoader(pages),
+            prober = StreamProber { url, _ -> probes[url] ?: ProbeResult(false, detail = "missing") }
+        ).resolve(page) as ResolveResult.Found
+        assertEquals(22, found.playlist.episodes.size)
+        assertEquals(21, found.playlist.currentEpisodeIndex)
+        assertEquals("第22集", found.episodeLabel)
+        assertEquals("https://cdn.example.com/line2/index.m3u8", found.streamUrl)
+
+        val history = com.balecast.tv.data.HistoryStore(com.balecast.tv.data.MemoryHistoryPersistence())
+        history.upsert(
+            com.balecast.tv.data.HistoryWrite(
+                title = found.seriesTitle.ifBlank { found.title.orEmpty() },
+                url = found.pageUrl,
+                seriesKey = found.seriesKey,
+                seriesTitle = found.seriesTitle,
+                episodeLabel = found.episodeLabel,
+                relatedUrls = found.playlist.episodes.map { it.url }
+            )
+        )
+        assertEquals("第22集", history.list().single().episodeLabel)
+    }
+
     private class MapPageLoader(
         private val pages: Map<String, String>
     ) : PageLoader {
