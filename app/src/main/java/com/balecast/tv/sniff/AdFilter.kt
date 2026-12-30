@@ -129,4 +129,41 @@ object AdFilter {
     fun shouldReject(url: String, contentLength: Long? = null): Boolean {
         return isAdOrTracker(url) || isTinyAdClip(url, contentLength)
     }
+
+    fun isAdApiUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        val target = pathAndQuery(url).lowercase(Locale.US)
+        if (target.isBlank()) return false
+        return adApiMarkers.any { target.contains(it) }
+    }
+
+    private fun pathAndQuery(url: String): String {
+        val trimmed = url.trim()
+        val noFragment = trimmed.substringBefore('#')
+        val schemeIdx = noFragment.indexOf("://")
+        val pathStart = if (schemeIdx >= 0) {
+            val slash = noFragment.indexOf('/', schemeIdx + 3)
+            if (slash >= 0) slash else noFragment.length
+        } else {
+            0
+        }
+        return if (pathStart < noFragment.length) noFragment.substring(pathStart) else "/"
+    }
+
+    private val adApiMarkers = listOf(
+        "getads",
+        "adsdata",
+        "adlist",
+        "ad_list",
+        "advert",
+        "preroll",
+        "pre_roll",
+        "vast",
+        "vmap",
+        "/ads/",
+        "/ad/",
+        "adplay",
+        "sponsor",
+        "banner"
+    )
 }

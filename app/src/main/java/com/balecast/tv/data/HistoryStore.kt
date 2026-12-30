@@ -43,12 +43,19 @@ class HistoryStore(
 ) {
     constructor(context: Context) : this(PrefsHistoryPersistence(context))
 
+    private var cachedItems: List<HistoryItem>? = null
+
     init {
         persist(HistoryIndex.migrate(readRaw()))
     }
 
     @Synchronized
-    fun list(): List<HistoryItem> = HistoryIndex.migrate(readRaw())
+    fun list(): List<HistoryItem> {
+        cachedItems?.let { return it }
+        val migrated = HistoryIndex.migrate(readRaw())
+        cachedItems = migrated
+        return migrated
+    }
 
     @Synchronized
     fun add(title: String, url: String) {
@@ -138,6 +145,7 @@ class HistoryStore(
     }
 
     private fun persist(items: List<HistoryItem>) {
+        cachedItems = items
         val array = JSONArray()
         items.forEach { item ->
             val related = JSONArray()

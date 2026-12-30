@@ -4,6 +4,7 @@ import android.app.Application
 import com.balecast.tv.data.HistoryStore
 import com.balecast.tv.data.PrefsResumeStore
 import com.balecast.tv.data.PrefsStreamCacheStore
+import com.balecast.tv.extract.HttpEpisodeListRefresher
 import com.balecast.tv.net.ConscryptSupport
 import com.balecast.tv.net.HttpClients
 
@@ -23,7 +24,12 @@ class BaleCastApp : Application() {
         historyStore = HistoryStore(this)
         resumeStore = PrefsResumeStore(this)
         streamCache = PrefsStreamCacheStore(this)
-        coordinator = PlaybackCoordinator(historyStore, resumeStore, streamCache)
+        coordinator = PlaybackCoordinator(
+            historyStore,
+            resumeStore,
+            streamCache,
+            HttpEpisodeListRefresher()
+        )
         ConscryptSupport.installAsync()
         Thread({
             ConscryptSupport.awaitReady()

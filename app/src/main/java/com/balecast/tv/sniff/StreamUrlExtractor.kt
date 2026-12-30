@@ -51,6 +51,7 @@ object StreamUrlExtractor {
         if (ext in imageExt) return true
         if (thumbnailMarkers.any { lower.contains(it) } && ext in imageExt) return true
         if (thumbnailMarkers.any { lower.contains(it) } && !StreamClassifier.isDirectStream(url)) return true
+        if (StreamClassifier.isDecoyMedia(url)) return true
         return false
     }
 

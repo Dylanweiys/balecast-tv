@@ -19,6 +19,8 @@ object SourceExtractor {
     private val feifei = Regex("""^(.*)/play/(\d+)/(\d+)-(\d+)(\.html?)$""", RegexOption.IGNORE_CASE)
     private val maccms = Regex("""^(.*)/(vodplay|play)/(\d+)-(\d+)-(\d+)(\.html?)$""", RegexOption.IGNORE_CASE)
     private val tabHref = Regex("""^#(?:player|playlist|con_playlist_|tab)?[_-]?(\d+)$""", RegexOption.IGNORE_CASE)
+    private val htmlTag = Regex("<[^>]+>")
+    private val whitespace = Regex("\\s+")
 
     fun discover(html: String, pageUrl: String): List<DiscoveredSource> {
         val current = canonicalize(pageUrl, pageUrl)
@@ -183,9 +185,9 @@ object SourceExtractor {
     }
 
     private fun cleanLabel(raw: String): String {
-        return raw.replace(Regex("<[^>]+>"), " ")
+        return raw.replace(htmlTag, " ")
             .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
             .trim()
     }
 }

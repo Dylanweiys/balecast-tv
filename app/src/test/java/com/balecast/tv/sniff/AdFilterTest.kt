@@ -28,4 +28,18 @@ class AdFilterTest {
         assertFalse(AdFilter.shouldReject("https://vod.example.com/play/abc.mp4"))
         assertFalse(AdFilter.isAdOrTracker("https://cms.example.com/vod/123.html"))
     }
+
+    @Test
+    fun detectsGenericAdApiEndpointsWithoutFlaggingVideoApis() {
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/api/video/getadsdatalist?id=9"))
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/ads/preroll.json"))
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/v1/advert/list"))
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/api/ad_list"))
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/vmap/schedule.xml"))
+        assertTrue(AdFilter.isAdApiUrl("https://play.example.com/vast/pre_roll"))
+        assertFalse(AdFilter.isAdApiUrl("https://play.example.com/api/video/detail"))
+        assertFalse(AdFilter.isAdApiUrl("https://play.example.com/dplay/123/ep1"))
+        assertFalse(AdFilter.isAdApiUrl("https://play.example.com/play/vod/123"))
+        assertFalse(AdFilter.isAdApiUrl("https://cdn.example.com/video/movie-1080p.m3u8"))
+    }
 }

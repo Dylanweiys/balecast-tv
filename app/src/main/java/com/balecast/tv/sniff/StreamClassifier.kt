@@ -25,13 +25,31 @@ object StreamClassifier {
         "video/vnd.mpeg.dash.mpd"
     )
     private val videoMimePrefixes = listOf("video/")
+    private val decoyMediaExt = setOf("mp4", "webm", "mov", "m4v")
+    private val decoyBasename = Regex(
+        "^(?:test|blank|dummy|empty|sample|probe|silent|placeholder|pixel|black|loading|intro[_-]?test)(?:[_-]?\\d+)?$"
+    )
 
     fun isDirectStream(url: String): Boolean {
         val kind = classify(url, mimeType = null)
         return kind == StreamKind.HLS || kind == StreamKind.DASH || kind == StreamKind.PROGRESSIVE
     }
 
+    fun isDecoyMedia(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.US)
+        val path = pathOf(lower)
+        val ext = extensionOf(path)
+        if (ext !in decoyMediaExt) return false
+        val filename = path.substringAfterLast('/')
+        val base = filename.substringBeforeLast('.')
+        if (base.isBlank()) return false
+        return decoyBasename.matches(base)
+    }
+
     fun classify(url: String, mimeType: String?): StreamKind {
+        if (isDecoyMedia(url)) return StreamKind.UNKNOWN
         val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
         if (mime in hlsMime || mime.contains("mpegurl")) return StreamKind.HLS
         if (mime in dashMime || mime.contains("dash+xml")) return StreamKind.DASH

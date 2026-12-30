@@ -12,6 +12,7 @@ data class M3u8FilterResult(
 
 object M3u8AdFilter {
     const val MAX_AD_BLOCK_SECONDS = 35.0
+    private val tagUri = Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE)
 
     fun filter(playlist: String, playlistUrl: String): M3u8FilterResult {
         val trimmed = playlist.trimStart()
@@ -181,8 +182,7 @@ object M3u8AdFilter {
     }
 
     private fun rewriteTagUri(line: String, playlistUrl: String): String {
-        val regex = Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE)
-        return regex.replace(line) { match ->
+        return tagUri.replace(line) { match ->
             """URI="${absolutize(match.groupValues[1], playlistUrl)}""""
         }
     }

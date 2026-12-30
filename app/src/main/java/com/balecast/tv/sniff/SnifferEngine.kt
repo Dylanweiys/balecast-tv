@@ -129,7 +129,10 @@ class SnifferEngine(
             return false
         }
         if (!seen.add(trimmed)) return false
-        if (AdFilter.shouldReject(trimmed, contentLength) || StreamUrlExtractor.isObviousNonStream(trimmed)) {
+        if (AdFilter.shouldReject(trimmed, contentLength) ||
+            StreamUrlExtractor.isObviousNonStream(trimmed) ||
+            StreamClassifier.isDecoyMedia(trimmed)
+        ) {
             return false
         }
         val kind = StreamClassifier.classify(trimmed, mimeType)

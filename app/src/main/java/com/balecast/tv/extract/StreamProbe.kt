@@ -42,8 +42,30 @@ class StreamProbe(
     }
 
     override fun probeHeaders(streamUrl: String, headers: PlaybackHeaders): ProbeResult {
+        return probeHeaders(streamUrl, headers, rejectTinyProgressive = true)
+    }
+
+    fun probeHeaders(
+        streamUrl: String,
+        headers: PlaybackHeaders,
+        rejectTinyProgressive: Boolean
+    ): ProbeResult {
         val playlist = fetchBytes(streamUrl, headers, PLAYLIST_BYTES) ?: return ProbeResult(false, detail = "探测失败")
-        val evaluated = evaluate(playlist.code, playlist.contentType, playlist.bodyText, streamUrl)
+        val totalBytes = totalBytesOf(
+            contentRange = playlist.contentRange,
+            contentLength = playlist.contentLength,
+            code = playlist.code,
+            receivedBytes = playlist.bytes.size,
+            requestedBytes = PLAYLIST_BYTES
+        )
+        val evaluated = evaluate(
+            playlist.code,
+            playlist.contentType,
+            playlist.bodyText,
+            streamUrl,
+            totalBytes = totalBytes,
+            rejectTinyProgressive = rejectTinyProgressive
+        )
         if (!evaluated.playable) return evaluated
         // Startup uses playlist/header quality so playback can begin immediately.
         // Real dimensions are confirmed later from ExoPlayer's first decoded frame.
@@ -95,7 +117,10 @@ class StreamProbe(
                     code = response.code,
                     contentType = response.header("Content-Type"),
                     bytes = limited,
-                    bodyText = if (maxBytes <= PLAYLIST_BYTES) String(limited, StandardCharsets.UTF_8) else ""
+                    bodyText = if (maxBytes <= PLAYLIST_BYTES) String(limited, StandardCharsets.UTF_8) else "",
+                    contentLength = response.header("Content-Length")?.toLongOrNull()
+                        ?: response.body?.contentLength()?.takeIf { it >= 0L },
+                    contentRange = response.header("Content-Range")
                 )
             }
         } catch (e: Exception) {
@@ -106,9 +131,18 @@ class StreamProbe(
 
     companion object {
         private const val PLAYLIST_BYTES = 128 * 1024
+        const val MIN_FEATURE_BYTES = 1_048_576L
         private val streamInf = Regex("""#EXT-X-STREAM-INF:([^\r\n]*)""", RegexOption.IGNORE_CASE)
+        private val contentRangeTotalPattern = Regex("""/(\d+)\s*$""")
 
-        fun evaluate(code: Int, contentType: String?, body: String, streamUrl: String): ProbeResult {
+        fun evaluate(
+            code: Int,
+            contentType: String?,
+            body: String,
+            streamUrl: String,
+            totalBytes: Long? = null,
+            rejectTinyProgressive: Boolean = true
+        ): ProbeResult {
             if (code != 200 && code != 206) {
                 return ProbeResult(false, detail = "HTTP $code")
             }
@@ -129,6 +163,9 @@ class StreamProbe(
             }
             if (looksHtml) {
                 return ProbeResult(false, detail = "返回了网页而不是视频流")
+            }
+            if (rejectTinyProgressive && isTinyProgressive(streamUrl, totalBytes, trimmed, mime)) {
+                return ProbeResult(false, detail = "文件过小，疑似探测片")
             }
             val videoMime = mime.startsWith("video/") || mime.contains("mp4") || mime.contains("octet-stream")
             val progressive = StreamClassifier.looksLikeProgressive(streamUrl) || body.contains("ftyp")
@@ -179,6 +216,49 @@ class StreamProbe(
             }
             return bestUri
         }
+
+        fun totalBytesOf(
+            contentRange: String?,
+            contentLength: Long?,
+            code: Int,
+            receivedBytes: Int = 0,
+            requestedBytes: Int = PLAYLIST_BYTES
+        ): Long? {
+            contentRangeTotal(contentRange)?.let { return it }
+            if (code == 200 && contentLength != null && contentLength >= 0L) return contentLength
+            if (code == 206 && contentLength != null && contentLength >= 0L) {
+                if (contentLength >= MIN_FEATURE_BYTES) return contentLength
+                if (receivedBytes in 1 until requestedBytes && contentLength == receivedBytes.toLong()) {
+                    return contentLength
+                }
+            }
+            if (code == 200 && receivedBytes > 0 && requestedBytes > 0 && receivedBytes < requestedBytes) {
+                return receivedBytes.toLong()
+            }
+            return null
+        }
+
+        fun contentRangeTotal(contentRange: String?): Long? {
+            val raw = contentRange?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val match = contentRangeTotalPattern.find(raw) ?: return null
+            return match.groupValues[1].toLongOrNull()
+        }
+
+        private fun isTinyProgressive(
+            streamUrl: String,
+            totalBytes: Long?,
+            body: String,
+            mime: String
+        ): Boolean {
+            if (totalBytes == null || totalBytes >= MIN_FEATURE_BYTES) return false
+            if (StreamClassifier.looksLikeHls(streamUrl) || StreamClassifier.looksLikeDash(streamUrl)) return false
+            val progressive = StreamClassifier.looksLikeProgressive(streamUrl) ||
+                body.contains("ftyp") ||
+                mime.startsWith("video/") ||
+                mime.contains("mp4")
+            return progressive
+        }
     }
 }
 
@@ -186,5 +266,7 @@ private data class FetchedBytes(
     val code: Int,
     val contentType: String?,
     val bytes: ByteArray,
-    val bodyText: String
+    val bodyText: String,
+    val contentLength: Long? = null,
+    val contentRange: String? = null
 )

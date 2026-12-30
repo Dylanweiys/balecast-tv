@@ -129,6 +129,25 @@ class StreamCacheTest {
             }
         """.trimIndent()
         assertTrue(StreamCacheCodec.decode(legacy).isEmpty())
+        val schema2 = """
+            {
+              "schemaVersion": 2,
+              "records": {
+                "https://site.example/play/legacy.html": {
+                  "pageUrl": "https://site.example/play/legacy.html",
+                  "streamUrl": "https://cdn.example.com/spot/pre-roll-clip.mp4",
+                  "episodes": [],
+                  "sources": [],
+                  "cachedAt": 1
+                }
+              }
+            }
+        """.trimIndent()
+        assertTrue(StreamCacheCodec.decode(schema2).isEmpty())
+        val schema3 = schema2.replace("\"schemaVersion\": 2", "\"schemaVersion\": 3")
+        assertTrue(StreamCacheCodec.decode(schema3).isEmpty())
+        val schema4 = schema2.replace("\"schemaVersion\": 2", "\"schemaVersion\": 4")
+        assertTrue(StreamCacheCodec.decode(schema4).isEmpty())
         val current = StreamCacheCodec.encode(
             listOf(
                 StreamCacheRecord(
@@ -143,5 +162,32 @@ class StreamCacheTest {
         val decoded = StreamCacheCodec.decode(current)
         assertEquals(1, decoded.size)
         assertEquals("第22集", decoded.single().episodes.single().title)
+    }
+
+    @Test
+    fun cachedDecoyTestMp4IsIgnoredAndCleared() {
+        val store = MemoryStreamCacheStore()
+        val pageUrl = "https://site.example/play/decoy.html"
+        store.save(
+            StreamCacheRecord(
+                pageUrl = pageUrl,
+                streamUrl = "https://example.com/static/media/test.mp4",
+                headers = CapturedHeaders(),
+                cachedAt = 21L
+            )
+        )
+        assertNull(CachedResume.lookup(store, pageUrl, allowCache = true))
+        assertNull(store.get(pageUrl))
+        val encoded = StreamCacheCodec.encode(
+            listOf(
+                StreamCacheRecord(
+                    pageUrl = pageUrl,
+                    streamUrl = "https://example.com/static/media/test.mp4",
+                    headers = CapturedHeaders(),
+                    cachedAt = 22L
+                )
+            )
+        )
+        assertTrue(StreamCacheCodec.decode(encoded).isEmpty())
     }
 }

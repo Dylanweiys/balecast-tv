@@ -17,6 +17,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.balecast.tv.PlaybackCoordinator
+import com.balecast.tv.extract.AjaxEpisodeExtractor
+import com.balecast.tv.extract.EpisodePlaylist
 import com.balecast.tv.extract.HtmlStreamExtractor
 import com.balecast.tv.extract.StreamProbe
 import com.balecast.tv.extract.StreamProber
@@ -33,7 +35,8 @@ data class SniffFound(
     val cookie: String?,
     val sources: List<SourceItem> = emptyList(),
     val quality: String = "",
-    val sourceName: String = ""
+    val sourceName: String = "",
+    val playlist: EpisodePlaylist = EpisodePlaylist()
 )
 
 class WebViewSniffer(
@@ -44,6 +47,7 @@ class WebViewSniffer(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val engine = SnifferEngine()
+    private val adBlocklist = PageAdBlocklist()
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private val probeGeneration = AtomicInteger(0)
     private var webView: WebView? = null
@@ -51,6 +55,15 @@ class WebViewSniffer(
     private var running = false
     private var probing = false
     private var lastError: String = ""
+    private var episodePlaylist: EpisodePlaylist = EpisodePlaylist()
+    private var activeEpisodeKey: String = ""
+    private var pendingFound: SniffFound? = null
+    private val episodeSettleTick = Runnable {
+        try {
+            flushPendingPlay()
+        } catch (_: Throwable) {
+        }
+    }
     private val timeoutTick = Runnable {
         try {
             if (running) handle(engine.onTick(System.currentTimeMillis() + 25_000L))
@@ -90,6 +103,11 @@ class WebViewSniffer(
         lastError = ""
         probeGeneration.incrementAndGet()
         engine.start(System.currentTimeMillis())
+        adBlocklist.clear()
+        episodePlaylist = EpisodePlaylist()
+        activeEpisodeKey = AjaxEpisodeExtractor.episodeKeyFromUrl(url)
+        pendingFound = null
+        main.removeCallbacks(episodeSettleTick)
 
         val view = WebView(host.context)
         webView = view
@@ -263,6 +281,8 @@ class WebViewSniffer(
         main.removeCallbacks(timeoutTick)
         main.removeCallbacks(domProbe)
         main.removeCallbacks(injectTick)
+        main.removeCallbacks(episodeSettleTick)
+        pendingFound = null
         stop(destroy = true)
     }
 
@@ -274,22 +294,25 @@ class WebViewSniffer(
                 val payload = text.orEmpty()
                 if (payload.isBlank()) return
                 val base = baseUrl.orEmpty().ifBlank { pageUrl }
-                val urls = StreamUrlExtractor.extract(payload, base)
+                main.post {
+                    try {
+                        if (running) ingestEpisodePayload(payload, base)
+                    } catch (_: Throwable) {
+                    }
+                }
+                val urls = adBlocklist.ingestAjax(payload, base)
                 if (urls.isEmpty()) {
-                    HtmlStreamExtractor.extractFromJsValue(payload, base)?.let { nested ->
-                        inspect(nested, mimeType = null, requestHeaders = emptyMap())
+                    if (!AdFilter.isAdApiUrl(base)) {
+                        HtmlStreamExtractor.extractFromJsValue(payload, base)?.let { nested ->
+                            inspect(nested, mimeType = null, requestHeaders = emptyMap())
+                        }
                     }
                     return
                 }
                 val headers = pageHeaders(urls.first())
                 urls.forEach { inspect(it, mimeType = null, requestHeaders = emptyMap()) }
-                main.post {
-                    try {
-                        if (!running) return@post
-                        handle(engine.onBatch(urls, System.currentTimeMillis(), headers))
-                    } catch (_: Throwable) {
-                    }
-                }
+                if (!running) return
+                dispatch(engine.onBatch(urls, System.currentTimeMillis(), headers))
             } catch (_: Throwable) {
             }
         }
@@ -380,6 +403,7 @@ class WebViewSniffer(
         if (!running) return
         val safeUrl = WebViewSniffGuard.urlOf(url)
         if (safeUrl.isBlank()) return
+        if (adBlocklist.shouldIgnoreMedia(safeUrl)) return
         val headersMap = WebViewSniffGuard.headersOf(requestHeaders)
         HtmlStreamExtractor.nestedStreamFromUrl(safeUrl)?.let { nested ->
             if (nested != safeUrl) {
@@ -392,7 +416,11 @@ class WebViewSniffer(
             inspect(nested, mimeType, headersMap)
         }
         val headers = pageHeaders(safeUrl, headersMap)
-        val decision = engine.onResource(safeUrl, mimeType, System.currentTimeMillis(), headers)
+        dispatch(engine.onResource(safeUrl, mimeType, System.currentTimeMillis(), headers))
+    }
+
+    private fun dispatch(decision: SnifferDecision) {
+        if (decision is SnifferDecision.Continue || decision is SnifferDecision.Ignored) return
         main.post {
             try {
                 handle(decision)
@@ -457,7 +485,51 @@ class WebViewSniffer(
         }
     }
 
+    private fun ingestEpisodePayload(payload: String, requestUrl: String) {
+        if (AdFilter.isAdApiUrl(requestUrl)) return
+        val detailKey = AjaxEpisodeExtractor.activeKeyFromDetail(payload, requestUrl)
+        if (detailKey.isNotBlank()) activeEpisodeKey = detailKey
+        val extracted = AjaxEpisodeExtractor.extract(payload, pageUrl, requestUrl, activeEpisodeKey)
+        episodePlaylist = AjaxEpisodeExtractor.preferLarger(episodePlaylist, extracted)
+        if (pendingFound != null && episodePlaylist.episodes.size > 1) {
+            main.post { flushPendingPlay() }
+        }
+    }
+
     private fun finishPlay(found: SniffFound) {
+        val ready = found.copy(playlist = currentPlaylist())
+        if (ready.playlist.episodes.size <= 1 && pendingFound == null) {
+            pendingFound = ready
+            main.removeCallbacks(episodeSettleTick)
+            main.postDelayed(episodeSettleTick, EPISODE_SETTLE_MS)
+            return
+        }
+        completePlay(ready)
+    }
+
+    private fun flushPendingPlay() {
+        val pending = pendingFound ?: return
+        completePlay(pending.copy(playlist = currentPlaylist()))
+    }
+
+    private fun currentPlaylist(): EpisodePlaylist {
+        if (episodePlaylist.episodes.size <= 1) return episodePlaylist
+        val key = activeEpisodeKey.ifBlank { AjaxEpisodeExtractor.episodeKeyFromUrl(pageUrl) }
+        if (key.isBlank()) return episodePlaylist.withCurrent(pageUrl)
+        val synthesized = AjaxEpisodeExtractor.synthesizeEpisodeUrl(pageUrl, key)
+        val index = episodePlaylist.episodes.indexOfFirst { EpisodePlaylist.sameUrl(it.url, synthesized) }
+        return if (index >= 0) {
+            EpisodePlaylist(
+                episodes = episodePlaylist.episodes.mapIndexed { i, item -> item.copy(current = i == index) },
+                currentEpisodeIndex = index
+            )
+        } else {
+            episodePlaylist.withCurrent(pageUrl)
+        }
+    }
+
+    private fun completePlay(found: SniffFound) {
+        pendingFound = null
         running = false
         probing = false
         probeGeneration.incrementAndGet()
@@ -465,11 +537,16 @@ class WebViewSniffer(
         main.removeCallbacks(timeoutTick)
         main.removeCallbacks(domProbe)
         main.removeCallbacks(injectTick)
+        main.removeCallbacks(episodeSettleTick)
         stop(destroy = true)
         onFound(found)
     }
 
     private fun finishTimeout() {
+        if (pendingFound != null) {
+            flushPendingPlay()
+            return
+        }
         running = false
         probing = false
         probeGeneration.incrementAndGet()
@@ -554,6 +631,7 @@ class WebViewSniffer(
     )
 
     companion object {
+        private const val EPISODE_SETTLE_MS = 1_800L
         private const val PROBE_JS = """
             (function(){
               try {

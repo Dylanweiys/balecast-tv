@@ -159,18 +159,20 @@ object LegacyWebViewScripts {
     """.trimIndent()
 
     val BOOTSTRAP_JS: String = POLYFILL_JS + "\n" + AJAX_HOOK_JS
+    private val headTag = Regex("(?i)<head[^>]*>")
+    private val htmlTag = Regex("(?i)<html[^>]*>")
 
     fun injectIntoHtml(html: String): String {
         if (html.contains("__balecastPolyfill")) return html
         val script = "<script>$BOOTSTRAP_JS</script>"
-        val head = Regex("(?i)<head[^>]*>").find(html)
+        val head = headTag.find(html)
         if (head != null) {
             val at = head.range.last + 1
             return html.substring(0, at) + script + html.substring(at)
         }
-        val htmlTag = Regex("(?i)<html[^>]*>").find(html)
-        if (htmlTag != null) {
-            val at = htmlTag.range.last + 1
+        val htmlMatch = htmlTag.find(html)
+        if (htmlMatch != null) {
+            val at = htmlMatch.range.last + 1
             return html.substring(0, at) + script + html.substring(at)
         }
         return script + html

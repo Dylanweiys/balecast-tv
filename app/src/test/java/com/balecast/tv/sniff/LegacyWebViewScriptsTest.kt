@@ -28,6 +28,7 @@ class LegacyWebViewScriptsTest {
         assertTrue(script.contains("BaleCastSniffer"))
         assertTrue(script.contains("onAjaxPayload"))
         assertTrue(script.contains("__balecastAjaxHook"))
+        assertTrue(script.contains("responseURL || this.__balecastUrl"))
     }
 
     @Test

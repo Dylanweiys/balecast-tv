@@ -496,7 +496,6 @@ class PlayerActivity : AppCompatActivity(), CoordinatorListener {
         })
         bindTitle()
         refreshEpisodeUi(BaleCastApp.instance.coordinator.status())
-        hudController.refreshQualityHud(BaleCastApp.instance.coordinator.status(), this)
         hudController.showHud()
         hudController.updatePauseUi()
         hudController.updateBufferingUi()

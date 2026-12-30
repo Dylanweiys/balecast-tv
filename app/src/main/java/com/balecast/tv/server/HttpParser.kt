@@ -4,6 +4,8 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 object HttpParser {
+    private val jsonField = Regex(""""([^"]+)"\s*:\s*("((?:\\.|[^"\\])*)"|true|false|null|-?\d+(?:\.\d+)?)""")
+
     fun decode(value: String): String {
         return try {
             URLDecoder.decode(value, StandardCharsets.UTF_8.name())
@@ -66,8 +68,7 @@ object HttpParser {
         val result = LinkedHashMap<String, String>()
         val body = json.trim().removePrefix("{").removeSuffix("}")
         if (body.isBlank()) return result
-        val regex = Regex(""""([^"]+)"\s*:\s*("((?:\\.|[^"\\])*)"|true|false|null|-?\d+(?:\.\d+)?)""")
-        regex.findAll(body).forEach { match ->
+        jsonField.findAll(body).forEach { match ->
             val key = match.groupValues[1]
             val raw = match.groupValues[2]
             val value = if (raw.startsWith("\"")) {

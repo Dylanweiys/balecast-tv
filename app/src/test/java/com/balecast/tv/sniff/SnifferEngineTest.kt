@@ -96,4 +96,20 @@ class SnifferEngineTest {
             (second as SnifferDecision.Probe).candidates.map { it.url }
         )
     }
+
+    @Test
+    fun ignoresDecoyMp4AndKeepsWaitingForRealStream() {
+        val engine = SnifferEngine(settleMs = 700, timeoutMs = 25_000)
+        engine.start(0)
+        val decoy = engine.onResource("https://example.com/static/media/test.mp4", "video/mp4", 40)
+        assertTrue(decoy is SnifferDecision.Continue)
+        assertTrue(engine.pendingCandidates().isEmpty())
+        engine.onResource("https://cdn.example.com/video/movie-1080p.mp4", "video/mp4", 80)
+        val probe = engine.onTick(800)
+        assertTrue(probe is SnifferDecision.Probe)
+        assertEquals(
+            listOf("https://cdn.example.com/video/movie-1080p.mp4"),
+            (probe as SnifferDecision.Probe).candidates.map { it.url }
+        )
+    }
 }

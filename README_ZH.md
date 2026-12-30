@@ -19,13 +19,13 @@ BaleCast TV（`com.balecast.tv`）是一款面向 Android TV 的局域网无广�
 
 ## 安装
 
-1. 从发布附件下载 `balecast-tv-v1.3.0.apk`，或在本地自行构建。
+1. 从发布附件下载 `balecast-tv-v1.3.1.apk`，或在本地自行构建。
 2. 在 Android TV 上允许安装未知来源应用。
 3. 使用 ADB 安装：
 
 ```bash
 adb connect <电视IP>:5555
-adb install -r balecast-tv-v1.3.0.apk
+adb install -r balecast-tv-v1.3.1.apk
 ```
 
 4. 打开 **BaleCast TV**。首页会显示局域网地址和二维码。

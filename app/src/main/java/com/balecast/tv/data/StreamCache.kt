@@ -3,10 +3,11 @@ package com.balecast.tv.data
 import com.balecast.tv.server.EpisodeItem
 import com.balecast.tv.server.SourceItem
 import com.balecast.tv.sniff.CapturedHeaders
+import com.balecast.tv.sniff.StreamClassifier
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val CACHE_SCHEMA_VERSION = 2
+const val CACHE_SCHEMA_VERSION = 5
 
 data class StreamCacheRecord(
     val pageUrl: String,
@@ -134,6 +135,7 @@ object StreamCacheCodec {
         val pageUrl = obj.optString("pageUrl").ifBlank { fallbackUrl }
         val streamUrl = obj.optString("streamUrl")
         if (pageUrl.isBlank() || streamUrl.isBlank()) return null
+        if (StreamClassifier.isDecoyMedia(streamUrl)) return null
         val episodes = ArrayList<EpisodeItem>()
         val episodeArray = obj.optJSONArray("episodes")
         if (episodeArray != null) {
@@ -189,7 +191,12 @@ object CachedResume {
     fun lookup(store: StreamCacheStore, pageUrl: String, allowCache: Boolean): StreamCacheRecord? {
         if (!allowCache) return null
         val record = store.get(pageUrl) ?: return null
-        return record.takeIf { it.streamUrl.isNotBlank() }
+        if (record.streamUrl.isBlank()) return null
+        if (StreamClassifier.isDecoyMedia(record.streamUrl)) {
+            store.clear(pageUrl)
+            return null
+        }
+        return record
     }
 }
 

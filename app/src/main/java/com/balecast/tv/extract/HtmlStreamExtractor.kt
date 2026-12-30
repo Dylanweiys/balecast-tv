@@ -33,7 +33,13 @@ object HtmlStreamExtractor {
         setOf(RegexOption.IGNORE_CASE)
     )
     private val absoluteUrl = Regex("""https?:\\?/\\?/[^"'\\\s<>]+""", RegexOption.IGNORE_CASE)
+    private val whitespace = Regex("\\s+")
+    private val decimalEntity = Regex("&#(\\d+);")
+    private val hexEntity = Regex("&#x([0-9a-fA-F]+);")
     private val nextKeys = listOf("next_url", "url_next", "link_next")
+    private val nextAssign = nextKeys.associateWith { key ->
+        Regex("""(?:var|let|const)?\s*$key\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    }
 
     fun extract(html: String, pageUrl: String = ""): ExtractedPage {
         val title = extractTitle(html)
@@ -79,10 +85,10 @@ object HtmlStreamExtractor {
     fun extractTitle(html: String): String? {
         val og = ogTitle.find(html)
         val ogRaw = og?.groupValues?.getOrNull(1).orEmpty().ifBlank { og?.groupValues?.getOrNull(2).orEmpty() }
-        val ogClean = decodeHtml(ogRaw).replace(Regex("\\s+"), " ").trim()
+        val ogClean = decodeHtml(ogRaw).replace(whitespace, " ").trim()
         if (ogClean.isNotBlank()) return ogClean
         val raw = titleTag.find(html)?.groupValues?.getOrNull(1) ?: return null
-        val cleaned = decodeHtml(raw).replace(Regex("\\s+"), " ").trim()
+        val cleaned = decodeHtml(raw).replace(whitespace, " ").trim()
         return cleaned.ifBlank { null }
     }
 
@@ -168,11 +174,7 @@ object HtmlStreamExtractor {
             JsonFields.allStringFields(html, key).forEach { value ->
                 playable(decodePlayerUrl(value, 0))?.let { result.add(it) }
             }
-            val assign = Regex(
-                """(?:var|let|const)?\s*$key\s*=\s*["']([^"']+)["']""",
-                RegexOption.IGNORE_CASE
-            )
-            assign.findAll(html).forEach { match ->
+            nextAssign.getValue(key).findAll(html).forEach { match ->
                 playable(decodePlayerUrl(match.groupValues[1], 0))?.let { result.add(it) }
             }
         }
@@ -183,6 +185,7 @@ object HtmlStreamExtractor {
         val cleaned = unescape(url.trim())
         if (!StreamClassifier.isHttpUrl(cleaned)) return null
         if (AdFilter.shouldReject(cleaned)) return null
+        if (StreamClassifier.isDecoyMedia(cleaned)) return null
         return if (StreamClassifier.isDirectStream(cleaned)) cleaned else null
     }
 
@@ -206,30 +209,42 @@ object HtmlStreamExtractor {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&nbsp;", " ")
-            .replace(Regex("&#(\\d+);")) { match ->
+            .replace(decimalEntity) { match ->
                 match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: match.value
             }
-            .replace(Regex("&#x([0-9a-fA-F]+);")) { match ->
+            .replace(hexEntity) { match ->
                 match.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: match.value
             }
     }
 }
 
 internal object JsonFields {
+    private val stringRegex = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+    private val intRegex = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
     fun stringField(json: String, key: String): String? {
-        val regex = Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
-        val match = regex.find(json) ?: return null
+        val match = stringPattern(key).find(json) ?: return null
         return unescapeJson(match.groupValues[1])
     }
 
     fun intField(json: String, key: String): Int? {
-        val regex = Regex(""""${Regex.escape(key)}"\s*:\s*"?(-?\d+)"?""")
-        return regex.find(json)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return intPattern(key).find(json)?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
 
     fun allStringFields(text: String, key: String): List<String> {
-        val regex = Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
-        return regex.findAll(text).map { unescapeJson(it.groupValues[1]) }.toList()
+        return stringPattern(key).findAll(text).map { unescapeJson(it.groupValues[1]) }.toList()
+    }
+
+    private fun stringPattern(key: String): Regex {
+        return stringRegex.getOrPut(key) {
+            Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
+        }
+    }
+
+    private fun intPattern(key: String): Regex {
+        return intRegex.getOrPut(key) {
+            Regex(""""${Regex.escape(key)}"\s*:\s*"?(-?\d+)"?""")
+        }
     }
 
     private fun unescapeJson(value: String): String {
